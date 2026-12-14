@@ -5,7 +5,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 /// Can be overridden at build time with --dart-define=SUPABASE_URL=... etc.
 const supabaseUrl = String.fromEnvironment(
   'SUPABASE_URL',
-  defaultValue: 'https://YOUR-PROJECT.supabase.co',
+  defaultValue: 'https://exrgkuzxswwpqsjjooed.supabase.co',
 );
 const supabaseKey = String.fromEnvironment(
   'SUPABASE_KEY',
