@@ -44,6 +44,13 @@ class AdminApp extends StatelessWidget {
                   body: Center(child: CircularProgressIndicator()),
                 );
               }
+              if (role.hasError) {
+                return AccountStatusScreen(
+                  title: 'تعذر قراءة صلاحية الحساب',
+                  message: '${role.error}',
+                  onSignOut: signOut,
+                );
+              }
               if (role.data != 'admin') {
                 return AccountStatusScreen(
                   title: 'ليست لديك صلاحية الإدارة',

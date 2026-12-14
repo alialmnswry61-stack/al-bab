@@ -155,8 +155,6 @@ update couriers set last_seen_at = now() - interval '2 hours' where id = :C3;
 select pg_temp.check((courier_heartbeat(true)->>'today_seconds')::int between 180 and 200, 'gap capped at 120 s');
 
 -- ---- Row level security ----
-grant usage on schema public to authenticated;
-grant select on all tables in schema public to authenticated;
 set role authenticated;
 select pg_temp.as_user(:C2);
 select pg_temp.check((select count(*) from couriers) = 1, 'courier sees only self');
@@ -168,6 +166,7 @@ select pg_temp.check((select count(*) from offers) = 0, 'merchant cannot read of
 select pg_temp.check((select count(*) from wallet_transactions) = 0, 'merchant cannot read wallets');
 select pg_temp.as_user(:A);
 select pg_temp.check((select count(*) from couriers) = 4, 'admin sees all couriers');
+select pg_temp.expect_error($$select make_admin('07700000002')$$, 'permission denied');
 reset role;
 
 \echo 'ALL DATABASE TESTS PASSED'

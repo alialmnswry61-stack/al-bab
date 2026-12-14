@@ -722,7 +722,16 @@ create policy read_wallet on wallet_transactions for select to authenticated usi
 drop policy if exists read_activity on activity_days;
 create policy read_activity on activity_days for select to authenticated using (courier_id = auth.uid() or is_admin());
 
+-- Newer Supabase projects no longer give the apps access to new tables
+-- automatically, so grant it here. Row level security above still decides
+-- which rows each person can see.
+grant usage on schema public to anon, authenticated;
+grant select on all tables in schema public to authenticated;
+grant insert, update, delete on zones to authenticated;
+grant execute on all functions in schema public to authenticated;
+
 -- Internal functions are not callable from the apps.
 revoke execute on function run_dispatch_round(uuid) from public, anon, authenticated;
 revoke execute on function dispatch_tick() from public, anon, authenticated;
 revoke execute on function daily_activity_review(date) from public, anon, authenticated;
+revoke execute on function make_admin(text) from public, anon, authenticated;
