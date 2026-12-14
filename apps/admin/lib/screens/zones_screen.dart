@@ -17,39 +17,71 @@ class ZonesScreen extends StatelessWidget {
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              TextField(controller: name, decoration: const InputDecoration(labelText: 'اسم المنطقة (مثل: المنصور)')),
+              TextField(
+                controller: name,
+                decoration: const InputDecoration(
+                  labelText: 'اسم المنطقة (مثل: المنصور)',
+                ),
+              ),
               const SizedBox(height: 12),
               OutlinedButton.icon(
                 onPressed: () async {
                   final p = await Navigator.push<LatLngPoint>(
                     c,
-                    MaterialPageRoute(builder: (_) => LocationPickerScreen(initial: center, title: 'مركز المنطقة')),
+                    MaterialPageRoute(
+                      builder: (_) => LocationPickerScreen(
+                        initial: center,
+                        title: 'مركز المنطقة',
+                      ),
+                    ),
                   );
                   if (p != null) setState(() => center = p);
                 },
                 icon: const Icon(Icons.map),
-                label: Text(center == null ? 'حدد مركز المنطقة' : 'تم تحديد المركز (تعديل)'),
+                label: Text(
+                  center == null
+                      ? 'حدد مركز المنطقة'
+                      : 'تم تحديد المركز (تعديل)',
+                ),
               ),
             ],
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('إلغاء')),
-            TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('حفظ')),
+            TextButton(
+              onPressed: () => Navigator.pop(c, false),
+              child: const Text('إلغاء'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(c, true),
+              child: const Text('حفظ'),
+            ),
           ],
         ),
       ),
     );
-    if (ok != true || name.text.trim().isEmpty || center == null || !context.mounted) return;
-    final col = AlBabApi.instance.db.collection('zones');
+    if (ok != true ||
+        name.text.trim().isEmpty ||
+        center == null ||
+        !context.mounted) {
+      return;
+    }
+    final table = AlBabApi.instance.db.from('zones');
     await runWithFeedback(context, () async {
-      final data = {'name': name.text.trim(), 'center': center!.toMap(), 'active': true};
-      zone == null ? await col.add(data) : await col.doc(zone.id).update(data);
+      final data = {
+        'name': name.text.trim(),
+        'lat': center!.lat,
+        'lng': center!.lng,
+        'active': true,
+      };
+      zone == null
+          ? await table.insert(data)
+          : await table.update(data).eq('id', zone.id);
     }, success: 'تم الحفظ');
   }
 
   @override
   Widget build(BuildContext context) {
-    final db = AlBabApi.instance.db;
+    final api = AlBabApi.instance;
     return Scaffold(
       appBar: AppBar(title: const Text('مناطق التوصيل')),
       floatingActionButton: FloatingActionButton.extended(
@@ -57,12 +89,18 @@ class ZonesScreen extends StatelessWidget {
         icon: const Icon(Icons.add),
         label: const Text('إضافة منطقة'),
       ),
-      body: StreamBuilder(
-        stream: db.collection('zones').orderBy('name').snapshots(),
+      body: StreamBuilder<List<Zone>>(
+        stream: api.zones(activeOnly: false),
         builder: (context, snap) {
-          if (!snap.hasData) return const Center(child: CircularProgressIndicator());
-          final zones = snap.data!.docs.map(Zone.fromDoc).toList();
-          if (zones.isEmpty) return const Center(child: Text('أضف مناطق التوصيل حتى تستطيع المحلات إنشاء طلبات'));
+          if (!snap.hasData) {
+            return const Center(child: CircularProgressIndicator());
+          }
+          final zones = snap.data!;
+          if (zones.isEmpty) {
+            return const Center(
+              child: Text('أضف مناطق التوصيل حتى تستطيع المحلات إنشاء طلبات'),
+            );
+          }
           return ListView(
             children: [
               for (final z in zones)
@@ -72,7 +110,10 @@ class ZonesScreen extends StatelessWidget {
                   onTap: () => _edit(context, z),
                   trailing: Switch(
                     value: z.active,
-                    onChanged: (v) => db.collection('zones').doc(z.id).update({'active': v}),
+                    onChanged: (v) => api.db
+                        .from('zones')
+                        .update({'active': v})
+                        .eq('id', z.id),
                   ),
                 ),
             ],

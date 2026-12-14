@@ -14,8 +14,8 @@ void main() {
     expect(formatIqd(10000), '10,000 د.ع');
   });
 
-  test('fee bands match the server rule', () {
-    final s = AppSettings.fromMap(null);
+  test('fee bands match the database rule', () {
+    final s = AppSettings.fromRow(null);
     expect(s.feeFor(2.5), 2000);
     expect(s.feeFor(3.2), 3000);
     expect(s.feeFor(20), isNull);

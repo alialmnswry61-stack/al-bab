@@ -1,9 +1,7 @@
 import 'package:al_bab_core/al_bab_core.dart';
-import 'package:firebase_auth/firebase_auth.dart';
-import 'package:firebase_core/firebase_core.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
-import 'firebase_options.dart';
 import 'screens/couriers_screen.dart';
 import 'screens/dashboard_screen.dart';
 import 'screens/merchants_screen.dart';
@@ -13,7 +11,7 @@ import 'screens/zones_screen.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
+  await initAlBab();
   runApp(const AdminApp());
 }
 
@@ -29,24 +27,31 @@ class AdminApp extends StatelessWidget {
       locale: albabLocale,
       supportedLocales: albabSupportedLocales,
       localizationsDelegates: albabLocalizations,
-      home: StreamBuilder<User?>(
-        stream: FirebaseAuth.instance.idTokenChanges(),
-        builder: (context, auth) {
-          if (auth.connectionState == ConnectionState.waiting) {
-            return const Scaffold(body: Center(child: CircularProgressIndicator()));
+      home: StreamBuilder<AuthState>(
+        stream: Supabase.instance.client.auth.onAuthStateChange,
+        builder: (context, _) {
+          final user = Supabase.instance.client.auth.currentUser;
+          if (user == null) {
+            return const PhoneLoginScreen(title: 'لوحة الإدارة');
           }
-          if (auth.data == null) return const PhoneLoginScreen(title: 'لوحة الإدارة');
           return FutureBuilder<String?>(
-            future: AlBabApi.instance.currentRole(refresh: true),
+            key: ValueKey(user.id),
+            future: AlBabApi.instance.myRole(),
             builder: (context, role) {
-              if (!role.hasData && role.connectionState != ConnectionState.done) {
-                return const Scaffold(body: Center(child: CircularProgressIndicator()));
+              if (!role.hasData &&
+                  role.connectionState != ConnectionState.done) {
+                return const Scaffold(
+                  body: Center(child: CircularProgressIndicator()),
+                );
               }
               if (role.data != 'admin') {
                 return AccountStatusScreen(
                   title: 'ليست لديك صلاحية الإدارة',
-                  message: 'هذا الرقم ليس حساب إدارة. راجع README لإضافة مدير.',
-                  onSignOut: FirebaseAuth.instance.signOut,
+                  message:
+                      'هذا الرقم ليس حساب إدارة. لجعله مديراً شغّل في Supabase:\n'
+                      "select make_admin('${user.phone ?? ''}');\n"
+                      'ثم سجّل الخروج والدخول.',
+                  onSignOut: signOut,
                 );
               }
               return const AdminShell();
@@ -88,15 +93,19 @@ class _AdminShellState extends State<AdminShell> {
             labelType: NavigationRailLabelType.all,
             leading: Padding(
               padding: const EdgeInsets.symmetric(vertical: 16),
-              child: Text('علباب', style: Theme.of(context).textTheme.titleLarge),
+              child: Text(
+                'علباب',
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
             ),
             trailing: IconButton(
               tooltip: 'تسجيل الخروج',
-              onPressed: FirebaseAuth.instance.signOut,
+              onPressed: signOut,
               icon: const Icon(Icons.logout),
             ),
             destinations: [
-              for (final p in _pages) NavigationRailDestination(icon: Icon(p.$1), label: Text(p.$2)),
+              for (final p in _pages)
+                NavigationRailDestination(icon: Icon(p.$1), label: Text(p.$2)),
             ],
           ),
           const VerticalDivider(width: 1),

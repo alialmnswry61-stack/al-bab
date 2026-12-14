@@ -1,5 +1,4 @@
 import 'package:al_bab_core/al_bab_core.dart';
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'new_order_screen.dart';
@@ -15,35 +14,49 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   @override
-  void initState() {
-    super.initState();
-    registerForPush();
-  }
-
-  @override
   Widget build(BuildContext context) {
     return DefaultTabController(
       length: 2,
       child: Scaffold(
         appBar: AppBar(
           title: Text(widget.merchant.name),
-          actions: [IconButton(onPressed: FirebaseAuth.instance.signOut, icon: const Icon(Icons.logout))],
-          bottom: const TabBar(tabs: [Tab(text: 'الطلبات الحالية'), Tab(text: 'السجل')]),
+          actions: [
+            IconButton(onPressed: signOut, icon: const Icon(Icons.logout)),
+          ],
+          bottom: const TabBar(
+            tabs: [
+              Tab(text: 'الطلبات الحالية'),
+              Tab(text: 'السجل'),
+            ],
+          ),
         ),
         floatingActionButton: FloatingActionButton.extended(
           onPressed: () => Navigator.push(
             context,
-            MaterialPageRoute(builder: (_) => NewOrderScreen(merchant: widget.merchant)),
+            MaterialPageRoute(
+              builder: (_) => NewOrderScreen(merchant: widget.merchant),
+            ),
           ),
           icon: const Icon(Icons.delivery_dining),
           label: const Text('طلب مندوب'),
         ),
         body: StreamBuilder<List<DeliveryOrder>>(
-          stream: AlBabApi.instance.merchantOrders(widget.merchant.id, limit: 100),
+          stream: AlBabApi.instance.merchantOrders(
+            widget.merchant.id,
+            limit: 100,
+          ),
           builder: (context, snap) {
-            if (!snap.hasData) return const Center(child: CircularProgressIndicator());
-            final open = snap.data!.where((o) => o.isOpen || o.status == OrderStatus.no_courier).toList();
-            final done = snap.data!.where((o) => !(o.isOpen || o.status == OrderStatus.no_courier)).toList();
+            if (!snap.hasData) {
+              return const Center(child: CircularProgressIndicator());
+            }
+            final orders = snap.data!
+              ..sort(
+                (a, b) => (b.createdAt ?? DateTime(0)).compareTo(
+                  a.createdAt ?? DateTime(0),
+                ),
+              );
+            final open = orders.where((o) => o.isOpen).toList();
+            final done = orders.where((o) => !o.isOpen).toList();
             return TabBarView(children: [_OrderList(open), _OrderList(done)]);
           },
         ),
@@ -67,10 +80,15 @@ class _OrderList extends StatelessWidget {
         final o = orders[i];
         return ListTile(
           title: Text('${o.zoneName} • ${o.customerPhone}'),
-          subtitle: Text('${orderStatusLabel(o.status)}\n${formatDateTime(o.createdAt)}'),
+          subtitle: Text(
+            '${orderStatusLabel(o.status)}\n${formatDateTime(o.createdAt)}',
+          ),
           isThreeLine: true,
           trailing: Text(formatIqd(o.itemsPrice)),
-          onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => OrderScreen(orderId: o.id))),
+          onTap: () => Navigator.push(
+            context,
+            MaterialPageRoute(builder: (_) => OrderScreen(orderId: o.id)),
+          ),
         );
       },
     );

@@ -11,8 +11,13 @@ class SettingsScreen extends StatelessWidget {
     return StreamBuilder<AppSettings>(
       stream: AlBabApi.instance.settings(),
       builder: (context, snap) {
-        if (!snap.hasData) return const Center(child: CircularProgressIndicator());
-        return _SettingsForm(key: ValueKey(snap.data.hashCode), settings: snap.data!);
+        if (!snap.hasData) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        return _SettingsForm(
+          key: ValueKey(snap.data.hashCode),
+          settings: snap.data!,
+        );
       },
     );
   }
@@ -28,29 +33,50 @@ class _SettingsForm extends StatefulWidget {
 
 class _SettingsFormState extends State<_SettingsForm> {
   late final _fields = <String, (String, TextEditingController)>{
-    'commissionPerOrder': ('عمولة كل طلب (دينار)', _c(widget.settings.commissionPerOrder)),
-    'minTopUp': ('أقل مبلغ شحن (دينار)', _c(widget.settings.minTopUp)),
-    'offerTimeoutSec': ('مهلة قبول الطلب (ثانية)', _c(widget.settings.offerTimeoutSec)),
-    'minDailyOnlineHours': ('أقل ساعات عمل يومياً', _c(widget.settings.minDailyOnlineHours)),
-    'warningsBeforeFine': ('عدد الإنذارات الأسبوعية قبل الغرامة', _c(widget.settings.warningsBeforeFine)),
-    'fineAmount': ('مبلغ الغرامة (دينار)', _c(widget.settings.fineAmount)),
+    'commission_per_order': (
+      'عمولة كل طلب (دينار)',
+      _c(widget.settings.commissionPerOrder),
+    ),
+    'min_top_up': ('أقل مبلغ شحن (دينار)', _c(widget.settings.minTopUp)),
+    'offer_timeout_sec': (
+      'مهلة قبول الطلب (ثانية)',
+      _c(widget.settings.offerTimeoutSec),
+    ),
+    'min_daily_online_hours': (
+      'أقل ساعات عمل يومياً',
+      _c(widget.settings.minDailyOnlineHours),
+    ),
+    'warnings_before_fine': (
+      'عدد الإنذارات الأسبوعية قبل الغرامة',
+      _c(widget.settings.warningsBeforeFine),
+    ),
+    'fine_amount': ('مبلغ الغرامة (دينار)', _c(widget.settings.fineAmount)),
   };
   late final _bands = [
     for (final b in widget.settings.feeBands) (_c(b.maxKm), _c(b.fee)),
   ];
 
-  static TextEditingController _c(num v) => TextEditingController(text: v == v.toInt() ? '${v.toInt()}' : '$v');
+  static TextEditingController _c(num v) =>
+      TextEditingController(text: v == v.toInt() ? '${v.toInt()}' : '$v');
 
   Future<void> _save() async {
     final data = <String, dynamic>{
-      for (final e in _fields.entries) e.key: int.tryParse(e.value.$2.text.trim()) ?? -1,
-      'feeBands': [
+      for (final e in _fields.entries)
+        e.key: int.tryParse(e.value.$2.text.trim()) ?? -1,
+      'fee_bands': [
         for (final b in _bands)
           if (b.$1.text.trim().isNotEmpty)
-            {'maxKm': double.tryParse(b.$1.text.trim()) ?? 0, 'fee': int.tryParse(b.$2.text.trim()) ?? -1},
+            {
+              'max_km': double.tryParse(b.$1.text.trim()) ?? 0,
+              'fee': int.tryParse(b.$2.text.trim()) ?? 0,
+            },
       ],
     };
-    await runWithFeedback(context, () => AlBabApi.instance.call('updateSettings', data), success: 'تم الحفظ');
+    await runWithFeedback(
+      context,
+      () => AlBabApi.instance.rpc('update_settings', {'p': data}),
+      success: 'تم الحفظ',
+    );
   }
 
   @override
@@ -63,27 +89,53 @@ class _SettingsFormState extends State<_SettingsForm> {
           for (final e in _fields.values)
             Padding(
               padding: const EdgeInsets.only(bottom: 12),
-              child: TextField(controller: e.$2, decoration: InputDecoration(labelText: e.$1)),
+              child: TextField(
+                controller: e.$2,
+                decoration: InputDecoration(labelText: e.$1),
+              ),
             ),
           const SizedBox(height: 12),
-          Text('أجرة التوصيل حسب بُعد المنطقة عن المحل', style: Theme.of(context).textTheme.titleMedium),
+          Text(
+            'أجرة التوصيل حسب بُعد المنطقة عن المحل',
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
           const SizedBox(height: 8),
           for (final b in _bands)
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
               child: Row(
                 children: [
-                  Expanded(child: TextField(controller: b.$1, decoration: const InputDecoration(labelText: 'حتى (كم)'))),
+                  Expanded(
+                    child: TextField(
+                      controller: b.$1,
+                      decoration: const InputDecoration(labelText: 'حتى (كم)'),
+                    ),
+                  ),
                   const SizedBox(width: 12),
-                  Expanded(child: TextField(controller: b.$2, decoration: const InputDecoration(labelText: 'الأجرة (دينار)'))),
-                  IconButton(onPressed: () => setState(() => _bands.remove(b)), icon: const Icon(Icons.delete)),
+                  Expanded(
+                    child: TextField(
+                      controller: b.$2,
+                      decoration: const InputDecoration(
+                        labelText: 'الأجرة (دينار)',
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: () => setState(() => _bands.remove(b)),
+                    icon: const Icon(Icons.delete),
+                  ),
                 ],
               ),
             ),
           Align(
             alignment: AlignmentDirectional.centerStart,
             child: TextButton.icon(
-              onPressed: () => setState(() => _bands.add((TextEditingController(), TextEditingController()))),
+              onPressed: () => setState(
+                () => _bands.add((
+                  TextEditingController(),
+                  TextEditingController(),
+                )),
+              ),
               icon: const Icon(Icons.add),
               label: const Text('إضافة شريحة'),
             ),

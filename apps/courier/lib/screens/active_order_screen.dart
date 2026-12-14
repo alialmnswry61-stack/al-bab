@@ -13,9 +13,15 @@ class ActiveOrderScreen extends StatelessWidget {
       context: context,
       builder: (c) => AlertDialog(
         title: const Text('الزبون رفض الطلب'),
-        content: TextField(controller: reason, decoration: const InputDecoration(labelText: 'سبب الرفض')),
+        content: TextField(
+          controller: reason,
+          decoration: const InputDecoration(labelText: 'سبب الرفض'),
+        ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('رجوع')),
+          TextButton(
+            onPressed: () => Navigator.pop(c, false),
+            child: const Text('رجوع'),
+          ),
           FilledButton(
             onPressed: () => Navigator.pop(c, true),
             style: FilledButton.styleFrom(minimumSize: const Size(100, 44)),
@@ -27,7 +33,10 @@ class ActiveOrderScreen extends StatelessWidget {
     if (ok == true && reason.text.trim().isNotEmpty && context.mounted) {
       await runWithFeedback(
         context,
-        () => AlBabApi.instance.call('markRefused', {'orderId': o.id, 'reason': reason.text.trim()}),
+        () => AlBabApi.instance.rpc('mark_refused', {
+          'p_order': o.id,
+          'p_reason': reason.text.trim(),
+        }),
         success: 'أعد الطلب إلى ${o.merchantName} واستلم مبلغك',
       );
     }
@@ -38,10 +47,12 @@ class ActiveOrderScreen extends StatelessWidget {
     final api = AlBabApi.instance;
     return Scaffold(
       appBar: AppBar(title: const Text('الطلب الحالي')),
-      body: StreamBuilder<DeliveryOrder>(
+      body: StreamBuilder<DeliveryOrder?>(
         stream: api.order(orderId),
         builder: (context, snap) {
-          if (!snap.hasData) return const Center(child: CircularProgressIndicator());
+          if (snap.data == null) {
+            return const Center(child: CircularProgressIndicator());
+          }
           final o = snap.data!;
           final step = switch (o.status) {
             OrderStatus.accepted => 0,
@@ -54,59 +65,106 @@ class ActiveOrderScreen extends StatelessWidget {
             children: [
               Card(
                 color: Theme.of(context).colorScheme.primaryContainer,
-                child: ListTile(title: Text(orderStatusLabel(o.status), style: Theme.of(context).textTheme.titleLarge)),
+                child: ListTile(
+                  title: Text(
+                    orderStatusLabel(o.status),
+                    style: Theme.of(context).textTheme.titleLarge,
+                  ),
+                ),
               ),
               ListTile(
                 leading: const Icon(Icons.store),
                 title: Text(o.merchantName),
-                subtitle: Text(o.merchantPhone, textDirection: TextDirection.ltr),
+                subtitle: Text(
+                  o.merchantPhone,
+                  textDirection: TextDirection.ltr,
+                ),
                 trailing: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    IconButton(icon: const Icon(Icons.call), onPressed: () => callPhone(o.merchantPhone)),
+                    IconButton(
+                      icon: const Icon(Icons.call),
+                      onPressed: () => callPhone(o.merchantPhone),
+                    ),
                     if (o.merchantLocation != null)
-                      IconButton(icon: const Icon(Icons.directions), onPressed: () => openDirections(o.merchantLocation!)),
+                      IconButton(
+                        icon: const Icon(Icons.directions),
+                        onPressed: () => openDirections(o.merchantLocation!),
+                      ),
                   ],
                 ),
               ),
               ListTile(
                 leading: const Icon(Icons.person_pin_circle),
                 title: Text('الزبون - ${o.zoneName}'),
-                subtitle: Text([o.customerPhone, o.customerAddress].where((s) => s.isNotEmpty).join('\n')),
+                subtitle: Text(
+                  [
+                    o.customerPhone,
+                    o.customerAddress,
+                  ].where((s) => s.isNotEmpty).join('\n'),
+                ),
                 trailing: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    IconButton(icon: const Icon(Icons.call), onPressed: () => callPhone(o.customerPhone)),
+                    IconButton(
+                      icon: const Icon(Icons.call),
+                      onPressed: () => callPhone(o.customerPhone),
+                    ),
                     if (o.zoneCenter != null)
-                      IconButton(icon: const Icon(Icons.directions), onPressed: () => openDirections(o.zoneCenter!)),
+                      IconButton(
+                        icon: const Icon(Icons.directions),
+                        onPressed: () => openDirections(o.zoneCenter!),
+                      ),
                   ],
                 ),
               ),
               const Divider(),
-              ListTile(title: const Text('تدفع للمحل عند الاستلام'), trailing: Text(formatIqd(o.itemsPrice))),
-              ListTile(title: const Text('أجرة التوصيل'), trailing: Text(formatIqd(o.deliveryFee))),
               ListTile(
-                title: const Text('تستلم من الزبون', style: TextStyle(fontWeight: FontWeight.bold)),
-                trailing: Text(formatIqd(o.totalForCustomer), style: const TextStyle(fontWeight: FontWeight.bold)),
+                title: const Text('تدفع للمحل عند الاستلام'),
+                trailing: Text(formatIqd(o.itemsPrice)),
               ),
-              if (o.notes.isNotEmpty) ListTile(title: const Text('ملاحظات'), subtitle: Text(o.notes)),
-              if (o.receiptPhotoPath != null) StorageImage(o.receiptPhotoPath, height: 220),
+              ListTile(
+                title: const Text('أجرة التوصيل'),
+                trailing: Text(formatIqd(o.deliveryFee)),
+              ),
+              ListTile(
+                title: const Text(
+                  'تستلم من الزبون',
+                  style: TextStyle(fontWeight: FontWeight.bold),
+                ),
+                trailing: Text(
+                  formatIqd(o.totalForCustomer),
+                  style: const TextStyle(fontWeight: FontWeight.bold),
+                ),
+              ),
+              if (o.notes.isNotEmpty)
+                ListTile(title: const Text('ملاحظات'), subtitle: Text(o.notes)),
+              if (o.receiptPhotoPath != null)
+                StorageImage(o.receiptPhotoPath, height: 220),
               const SizedBox(height: 16),
               if (step == 0)
                 FilledButton(
-                  onPressed: () => runWithFeedback(context, () => api.call('markPickedUp', {'orderId': o.id})),
+                  onPressed: () => runWithFeedback(
+                    context,
+                    () => api.rpc('mark_picked_up', {'p_order': o.id}),
+                  ),
                   child: Text('استلمت الطلب ودفعت ${formatIqd(o.itemsPrice)}'),
                 ),
               if (step == 1) ...[
                 FilledButton(
-                  onPressed: () => runWithFeedback(context, () => api.call('markDelivered', {'orderId': o.id}),
-                      success: 'أحسنت! تم التوصيل'),
+                  onPressed: () => runWithFeedback(
+                    context,
+                    () => api.rpc('mark_delivered', {'p_order': o.id}),
+                    success: 'أحسنت! تم التوصيل',
+                  ),
                   child: const Text('تم التوصيل للزبون'),
                 ),
                 const SizedBox(height: 8),
                 OutlinedButton(
                   onPressed: () => _refuse(context, o),
-                  style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(52)),
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size.fromHeight(52),
+                  ),
                   child: const Text('الزبون رفض الطلب'),
                 ),
               ],
@@ -116,7 +174,10 @@ class ActiveOrderScreen extends StatelessWidget {
                   textAlign: TextAlign.center,
                 ),
               if (step == 3)
-                FilledButton(onPressed: () => Navigator.pop(context), child: const Text('رجوع للخريطة')),
+                FilledButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: const Text('رجوع للخريطة'),
+                ),
             ],
           );
         },
@@ -136,14 +197,26 @@ class HistoryScreen extends StatelessWidget {
       body: StreamBuilder<List<DeliveryOrder>>(
         stream: AlBabApi.instance.courierOrders(courierId),
         builder: (context, snap) {
-          if (!snap.hasData) return const Center(child: CircularProgressIndicator());
-          if (snap.data!.isEmpty) return const Center(child: Text('لا توجد طلبات'));
+          if (!snap.hasData) {
+            return const Center(child: CircularProgressIndicator());
+          }
+          if (snap.data!.isEmpty) {
+            return const Center(child: Text('لا توجد طلبات'));
+          }
+          final orders = snap.data!
+            ..sort(
+              (a, b) => (b.createdAt ?? DateTime(0)).compareTo(
+                a.createdAt ?? DateTime(0),
+              ),
+            );
           return ListView(
             children: [
-              for (final o in snap.data!)
+              for (final o in orders)
                 ListTile(
                   title: Text('${o.merchantName} ← ${o.zoneName}'),
-                  subtitle: Text('${orderStatusLabel(o.status)} • ${formatDateTime(o.createdAt)}'),
+                  subtitle: Text(
+                    '${orderStatusLabel(o.status)} • ${formatDateTime(o.createdAt)}',
+                  ),
                   trailing: Text(formatIqd(o.deliveryFee)),
                 ),
             ],

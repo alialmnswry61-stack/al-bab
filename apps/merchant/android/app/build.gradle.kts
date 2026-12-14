@@ -28,8 +28,8 @@ android {
         versionName = flutter.versionName
     }
 
-    // TEST key shared by both apps (apps/signing/test-release.jks). Its SHA-1 is
-    // registered with Firebase so phone sign-in works. Replace it with a private
+    // TEST signing key shared by the apps (apps/signing/test-release.jks), so a
+    // new test build installs over the previous one. Replace it with a private
     // key kept outside the repository before publishing on Google Play.
     signingConfigs {
         create("test") {

@@ -9,11 +9,13 @@ class MerchantsScreen extends StatelessWidget {
     final api = AlBabApi.instance;
     return Scaffold(
       appBar: AppBar(title: const Text('المحلات والمطاعم')),
-      body: StreamBuilder(
-        stream: api.db.collection('merchants').snapshots(),
+      body: StreamBuilder<List<Merchant>>(
+        stream: api.merchants(),
         builder: (context, snap) {
-          if (!snap.hasData) return const Center(child: CircularProgressIndicator());
-          final list = snap.data!.docs.map(Merchant.fromDoc).toList()
+          if (!snap.hasData) {
+            return const Center(child: CircularProgressIndicator());
+          }
+          final list = [...snap.data!]
             ..sort((a, b) => a.status.index.compareTo(b.status.index));
           if (list.isEmpty) return const Center(child: Text('لا يوجد'));
           return ListView.separated(
@@ -22,14 +24,23 @@ class MerchantsScreen extends StatelessWidget {
             itemBuilder: (context, i) {
               final m = list[i];
               Future<void> set(String status) => runWithFeedback(
-                    context,
-                    () => api.call('setAccountStatus', {'collection': 'merchants', 'uid': m.id, 'status': status}),
-                    success: 'تم',
-                  );
+                context,
+                () => api.rpc('set_account_status', {
+                  'p_kind': 'merchant',
+                  'p_id': m.id,
+                  'p_status': status,
+                }),
+                success: 'تم',
+              );
               return ListTile(
-                leading: SizedBox(width: 56, child: StorageImage(m.photoPath, height: 56)),
+                leading: SizedBox(
+                  width: 56,
+                  child: StorageImage(m.photoPath, height: 56),
+                ),
                 title: Text('${m.name} (${m.categoryLabel})'),
-                subtitle: Text('${m.phone} • ${m.address}\n${accountStatusLabel(m.status)}'),
+                subtitle: Text(
+                  '${m.phone} • ${m.address}\n${accountStatusLabel(m.status)}',
+                ),
                 isThreeLine: true,
                 trailing: Wrap(
                   spacing: 8,
@@ -37,13 +48,21 @@ class MerchantsScreen extends StatelessWidget {
                     if (m.status != AccountStatus.active)
                       FilledButton(
                         onPressed: () => set('active'),
-                        style: FilledButton.styleFrom(minimumSize: const Size(90, 40)),
+                        style: FilledButton.styleFrom(
+                          minimumSize: const Size(90, 40),
+                        ),
                         child: const Text('تفعيل'),
                       ),
                     if (m.status == AccountStatus.pending)
-                      OutlinedButton(onPressed: () => set('rejected'), child: const Text('رفض')),
+                      OutlinedButton(
+                        onPressed: () => set('rejected'),
+                        child: const Text('رفض'),
+                      ),
                     if (m.status == AccountStatus.active)
-                      OutlinedButton(onPressed: () => set('suspended'), child: const Text('إيقاف')),
+                      OutlinedButton(
+                        onPressed: () => set('suspended'),
+                        child: const Text('إيقاف'),
+                      ),
                     if (m.location != null)
                       IconButton(
                         tooltip: 'الموقع',

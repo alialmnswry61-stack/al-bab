@@ -1,0 +1,171 @@
+-- End-to-end test of the business rules on plain PostgreSQL:
+--   psql -v ON_ERROR_STOP=1 -f tests/local_stubs.sql -f schema.sql -f tests/flow_test.sql
+-- Each failure raises an exception and stops the run.
+\set QUIET on
+create or replace function pg_temp.as_user(u uuid) returns void language sql as
+  $$ select set_config('test.uid', coalesce(u::text, ''), false) $$;
+create or replace function pg_temp.expect_error(q text, pattern text) returns void language plpgsql as $$
+begin
+  execute q;
+  raise exception 'expected error matching "%" from: %', pattern, q;
+exception when others then
+  if sqlerrm like 'expected error%' then raise; end if;
+  if sqlerrm !~ pattern then raise exception 'wrong error "%" (wanted "%") from: %', sqlerrm, pattern, q; end if;
+end $$;
+create or replace function pg_temp.check(ok boolean, what text) returns void language plpgsql as $$
+begin if ok is not true then raise exception 'CHECK FAILED: %', what; end if; end $$;
+
+-- Users: admin, merchant, couriers c1 c2 (near), c3 (far), c4 (no balance)
+insert into auth.users values
+  ('00000000-0000-0000-0000-00000000000a', '9647700000001'),
+  ('00000000-0000-0000-0000-00000000000b', '9647700000002'),
+  ('00000000-0000-0000-0000-0000000000c1', '9647700000003'),
+  ('00000000-0000-0000-0000-0000000000c2', '9647700000004'),
+  ('00000000-0000-0000-0000-0000000000c3', '9647700000005'),
+  ('00000000-0000-0000-0000-0000000000c4', '9647700000006');
+\set A '''00000000-0000-0000-0000-00000000000a'''
+\set M '''00000000-0000-0000-0000-00000000000b'''
+\set C1 '''00000000-0000-0000-0000-0000000000c1'''
+\set C2 '''00000000-0000-0000-0000-0000000000c2'''
+\set C3 '''00000000-0000-0000-0000-0000000000c3'''
+\set C4 '''00000000-0000-0000-0000-0000000000c4'''
+
+select make_admin('07700000001');
+insert into zones (id, name, lat, lng) values ('00000000-0000-0000-0000-0000000000f1', 'المنصور', 33.3152, 44.3366);
+
+select pg_temp.as_user(:M);
+select register_merchant('مطعم الباب', 'restaurant', 'الكرادة', 33.3150, 44.3660);
+select pg_temp.check((select phone from merchants) = '+9647700000002', 'merchant phone normalized');
+select pg_temp.expect_error($$select create_order('00000000-0000-0000-0000-0000000000f1', '07711111111', 15000)$$, 'غير مفعّل');
+select pg_temp.expect_error($$select top_up_wallet('00000000-0000-0000-0000-0000000000c1', 10000, 'cash')$$, 'صلاحية');
+
+do $$
+declare u text;
+begin
+  foreach u in array array['00000000-0000-0000-0000-0000000000c1','00000000-0000-0000-0000-0000000000c2',
+                           '00000000-0000-0000-0000-0000000000c3','00000000-0000-0000-0000-0000000000c4'] loop
+    perform pg_temp.as_user(u::uuid);
+    perform register_courier('مندوب تجربة', u||'/a', u||'/b', u||'/r', u||'/s', u||'/sig', true);
+  end loop;
+end $$;
+select pg_temp.as_user(:C1);
+select pg_temp.expect_error($$select register_courier('x', 'other/a', 'x/b', 'x/r', 'x/s', 'x/sig', true)$$, 'أكمل');
+select pg_temp.expect_error($$select register_merchant('x', 'restaurant', '', 1, 1)$$, 'نوع حساب آخر');
+
+select pg_temp.as_user(:A);
+select set_account_status('merchant', :M, 'active');
+select set_account_status('courier', :C1, 'active');
+select set_account_status('courier', :C2, 'active');
+select set_account_status('courier', :C3, 'active');
+select set_account_status('courier', :C4, 'active');
+select pg_temp.expect_error($$select top_up_wallet('00000000-0000-0000-0000-0000000000c1', 5000, 'cash')$$, '10000');
+select top_up_wallet(:C1, 10000, 'zain_cash');
+select top_up_wallet(:C2, 10000, 'cash');
+select top_up_wallet(:C3, 10000, 'qi_card');
+
+select pg_temp.as_user(:C4);
+select pg_temp.expect_error($$select courier_heartbeat(true, 33.316, 44.367)$$, 'رصيدك نفد');
+select pg_temp.as_user(:C1); select courier_heartbeat(true, 33.316, 44.367);
+select pg_temp.as_user(:C2); select courier_heartbeat(true, 33.320, 44.370);
+select pg_temp.as_user(:C3); select courier_heartbeat(true, 33.6, 44.9);
+
+-- ---- Order 1: delivered ----
+select pg_temp.as_user(:M);
+select create_order('00000000-0000-0000-0000-0000000000f1', '07711111111', 15000, '', '2 برگر') as o1 \gset
+select pg_temp.check((select delivery_fee from orders where id = :'o1') = 2000, 'fee for ~2.7 km is 2000');
+select pg_temp.check((select array_agg(courier_id order by courier_id)::text from offers where order_id = :'o1')
+  = '{00000000-0000-0000-0000-0000000000c1,00000000-0000-0000-0000-0000000000c2}', 'only near couriers offered');
+
+select pg_temp.as_user(:C1); select accept_offer(:'o1');
+select pg_temp.as_user(:C2); select pg_temp.expect_error(format('select accept_offer(%L)', :'o1'), 'مندوب آخر');
+select pg_temp.check((select status from offers where order_id = :'o1' and courier_id = :C2) = 'taken', 'offer vanished for c2');
+select pg_temp.as_user(:C1);
+select pg_temp.expect_error(format('select mark_delivered(%L)', :'o1'), 'لا يمكن');
+select mark_picked_up(:'o1');
+select pg_temp.check(mark_delivered(:'o1') = 9750, 'commission 250 deducted at delivery');
+select pg_temp.check((select active_order_id from couriers where id = :C1) is null, 'c1 free again');
+
+-- ---- Order 2: refused by customer, no commission ----
+select pg_temp.as_user(:M);
+select create_order('00000000-0000-0000-0000-0000000000f1', '07722222222', 8000) as o2 \gset
+select pg_temp.as_user(:C2); select accept_offer(:'o2'); select mark_picked_up(:'o2');
+select pg_temp.expect_error(format('select mark_refused(%L, %L)', :'o2', ''), 'سبب');
+select mark_refused(:'o2', 'الزبون لا يرد');
+select pg_temp.as_user(:M); select confirm_return(:'o2');
+select pg_temp.check((select balance from couriers where id = :C2) = 10000, 'no commission on refusal');
+select pg_temp.check((select status from orders where id = :'o2') = 'returned', 'order returned');
+
+-- ---- Order 3: nobody answers -> rounds widen -> no_courier -> retry -> cancel ----
+select pg_temp.as_user(:M);
+select create_order('00000000-0000-0000-0000-0000000000f1', '07733333333', 5000) as o3 \gset
+select pg_temp.check((select count(*) from offers where order_id = :'o3' and status = 'pending') = 2, 'round 0 offers');
+-- Simulate 10 seconds passing, four times.
+do $$ begin
+  for i in 1..4 loop
+    update offers set expires_at = now() - interval '5 seconds' where status = 'pending';
+    update orders set round_expires_at = now() - interval '1 second' where status = 'searching';
+    perform dispatch_tick();
+  end loop;
+end $$;
+select pg_temp.check((select status from orders where id = :'o3') = 'no_courier', 'no_courier after all rounds');
+select pg_temp.check((select count(*) from offers where order_id = :'o3' and status <> 'expired') = 0, 'all offers expired');
+select pg_temp.check((select array_length(offered_to, 1) from orders where id = :'o3') = 2, 'far courier never offered');
+select pg_temp.as_user(:C1); select pg_temp.expect_error(format('select accept_offer(%L)', :'o3'), 'مندوب آخر|انتهى');
+select pg_temp.as_user(:M); select retry_dispatch(:'o3');
+select pg_temp.check((select count(*) from offers where order_id = :'o3' and status = 'pending') = 2, 'retry offers again');
+select cancel_order(:'o3');
+select pg_temp.check((select count(*) from offers where order_id = :'o3' and status = 'pending') = 0, 'cancel clears offers');
+
+-- ---- Wallet locks at zero: 10,000 covers exactly 40 orders ----
+select pg_temp.as_user(:A); select adjust_wallet(:C2, -9750, 'تجربة') ;  -- c2 now 250
+select pg_temp.as_user(:M);
+select create_order('00000000-0000-0000-0000-0000000000f1', '07744444444', 1000) as o4 \gset
+select pg_temp.as_user(:C2); select accept_offer(:'o4'); select mark_picked_up(:'o4');
+select pg_temp.check(mark_delivered(:'o4') = 0, 'balance reaches zero');
+select pg_temp.check((select online from couriers where id = :C2) = false, 'switched offline at zero');
+select pg_temp.expect_error($$select courier_heartbeat(true)$$, 'رصيدك نفد');
+
+-- ---- Working hours: 4th warning in a week brings a 1,000 fine ----
+select pg_temp.as_user(null);
+update couriers set approved_at = now() - interval '30 days';
+do $$
+declare d date := week_start(baghdad_day(now()) - 7);   -- last Saturday-started week
+begin
+  -- c1 works 7 hours on day 1, then under 6 hours on days 2..6
+  insert into activity_days (courier_id, day, online_seconds)
+  values ('00000000-0000-0000-0000-0000000000c1', d, 7 * 3600);
+  for i in 0..5 loop perform daily_activity_review(d + i); end loop;
+  perform daily_activity_review(d + 5);  -- second run of the same day changes nothing
+end $$;
+select pg_temp.check((select warnings_count from couriers where id = :C1) = 5, 'five warnings for c1');
+select pg_temp.check((select count(*) from wallet_transactions where courier_id = :C1 and type = 'fine') = 2,
+  'fined on 4th and 5th warning');
+select pg_temp.check((select balance from couriers where id = :C1) = 9750 - 2000, 'fines deducted');
+-- New week resets the counter.
+select daily_activity_review(week_start(baghdad_day(now()) - 7) + 7);
+select pg_temp.check((select warnings_count from couriers where id = :C1) = 1, 'weekly reset');
+
+-- ---- Heartbeat counts online time ----
+select pg_temp.as_user(:C3);
+update couriers set last_seen_at = now() - interval '60 seconds' where id = :C3;
+select pg_temp.check((courier_heartbeat(true)->>'today_seconds')::int >= 60, 'online time credited');
+update couriers set last_seen_at = now() - interval '2 hours' where id = :C3;
+select pg_temp.check((courier_heartbeat(true)->>'today_seconds')::int between 180 and 200, 'gap capped at 120 s');
+
+-- ---- Row level security ----
+grant usage on schema public to authenticated;
+grant select on all tables in schema public to authenticated;
+set role authenticated;
+select pg_temp.as_user(:C2);
+select pg_temp.check((select count(*) from couriers) = 1, 'courier sees only self');
+select pg_temp.check((select count(*) from orders) = 2, 'courier sees own orders only');
+select pg_temp.check((select count(*) from merchants) = 1, 'courier sees merchants for the map');
+select pg_temp.as_user(:M);
+select pg_temp.check((select count(*) from couriers) = 0, 'merchant cannot read couriers');
+select pg_temp.check((select count(*) from offers) = 0, 'merchant cannot read offers');
+select pg_temp.check((select count(*) from wallet_transactions) = 0, 'merchant cannot read wallets');
+select pg_temp.as_user(:A);
+select pg_temp.check((select count(*) from couriers) = 4, 'admin sees all couriers');
+reset role;
+
+\echo 'ALL DATABASE TESTS PASSED'

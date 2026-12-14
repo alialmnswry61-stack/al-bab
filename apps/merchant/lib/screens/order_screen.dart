@@ -10,10 +10,12 @@ class OrderScreen extends StatelessWidget {
     final api = AlBabApi.instance;
     return Scaffold(
       appBar: AppBar(title: const Text('تفاصيل الطلب')),
-      body: StreamBuilder<DeliveryOrder>(
+      body: StreamBuilder<DeliveryOrder?>(
         stream: api.order(orderId),
         builder: (context, snap) {
-          if (!snap.hasData) return const Center(child: CircularProgressIndicator());
+          if (snap.data == null) {
+            return const Center(child: CircularProgressIndicator());
+          }
           final o = snap.data!;
           return ListView(
             padding: const EdgeInsets.all(16),
@@ -27,10 +29,17 @@ class OrderScreen extends StatelessWidget {
                       if (o.status == OrderStatus.searching)
                         const Padding(
                           padding: EdgeInsetsDirectional.only(end: 12),
-                          child: SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 3)),
+                          child: SizedBox(
+                            width: 24,
+                            height: 24,
+                            child: CircularProgressIndicator(strokeWidth: 3),
+                          ),
                         ),
                       Expanded(
-                        child: Text(orderStatusLabel(o.status), style: Theme.of(context).textTheme.titleLarge),
+                        child: Text(
+                          orderStatusLabel(o.status),
+                          style: Theme.of(context).textTheme.titleLarge,
+                        ),
                       ),
                     ],
                   ),
@@ -40,36 +49,71 @@ class OrderScreen extends StatelessWidget {
                 ListTile(
                   leading: const Icon(Icons.delivery_dining),
                   title: Text('المندوب: ${o.courierName}'),
-                  subtitle: Text(o.courierPhone ?? '', textDirection: TextDirection.ltr),
-                  trailing: IconButton(icon: const Icon(Icons.call), onPressed: () => callPhone(o.courierPhone!)),
+                  subtitle: Text(
+                    o.courierPhone ?? '',
+                    textDirection: TextDirection.ltr,
+                  ),
+                  trailing: IconButton(
+                    icon: const Icon(Icons.call),
+                    onPressed: () => callPhone(o.courierPhone!),
+                  ),
                 ),
-              ListTile(title: const Text('منطقة الزبون'), trailing: Text(o.zoneName)),
+              ListTile(
+                title: const Text('منطقة الزبون'),
+                trailing: Text(o.zoneName),
+              ),
               ListTile(
                 title: const Text('رقم الزبون'),
-                trailing: Text(o.customerPhone, textDirection: TextDirection.ltr),
+                trailing: Text(
+                  o.customerPhone,
+                  textDirection: TextDirection.ltr,
+                ),
               ),
-              ListTile(title: const Text('سعر الطلب'), trailing: Text(formatIqd(o.itemsPrice))),
-              ListTile(title: const Text('أجرة التوصيل'), trailing: Text(formatIqd(o.deliveryFee))),
-              if (o.notes.isNotEmpty) ListTile(title: const Text('ملاحظات'), subtitle: Text(o.notes)),
+              ListTile(
+                title: const Text('سعر الطلب'),
+                trailing: Text(formatIqd(o.itemsPrice)),
+              ),
+              ListTile(
+                title: const Text('أجرة التوصيل'),
+                trailing: Text(formatIqd(o.deliveryFee)),
+              ),
+              if (o.notes.isNotEmpty)
+                ListTile(title: const Text('ملاحظات'), subtitle: Text(o.notes)),
               if (o.refusalReason != null)
-                ListTile(title: const Text('سبب رفض الزبون'), subtitle: Text(o.refusalReason!)),
-              if (o.receiptPhotoPath != null) StorageImage(o.receiptPhotoPath, height: 220),
+                ListTile(
+                  title: const Text('سبب رفض الزبون'),
+                  subtitle: Text(o.refusalReason!),
+                ),
+              if (o.receiptPhotoPath != null)
+                StorageImage(o.receiptPhotoPath, height: 220),
               const SizedBox(height: 16),
               if (o.status == OrderStatus.no_courier)
                 FilledButton(
-                  onPressed: () => runWithFeedback(context, () => api.call('retryDispatch', {'orderId': o.id})),
+                  onPressed: () => runWithFeedback(
+                    context,
+                    () => api.rpc('retry_dispatch', {'p_order': o.id}),
+                  ),
                   child: const Text('إعادة طلب مندوب'),
                 ),
               if (o.status == OrderStatus.refused) ...[
-                const Text('بعد أن يعيد المندوب الطلب، أعد له المبلغ الذي دفعه ثم اضغط التأكيد.'),
+                const Text(
+                  'بعد أن يعيد المندوب الطلب، أعد له المبلغ الذي دفعه ثم اضغط التأكيد.',
+                ),
                 const SizedBox(height: 8),
                 FilledButton(
-                  onPressed: () => runWithFeedback(context, () => api.call('confirmReturn', {'orderId': o.id}),
-                      success: 'تم تأكيد الإرجاع'),
+                  onPressed: () => runWithFeedback(
+                    context,
+                    () => api.rpc('confirm_return', {'p_order': o.id}),
+                    success: 'تم تأكيد الإرجاع',
+                  ),
                   child: const Text('استلمت الطلب المرتجع'),
                 ),
               ],
-              if (const [OrderStatus.searching, OrderStatus.no_courier, OrderStatus.accepted].contains(o.status))
+              if (const [
+                OrderStatus.searching,
+                OrderStatus.no_courier,
+                OrderStatus.accepted,
+              ].contains(o.status))
                 TextButton(
                   onPressed: () async {
                     final yes = await showDialog<bool>(
@@ -77,13 +121,22 @@ class OrderScreen extends StatelessWidget {
                       builder: (c) => AlertDialog(
                         title: const Text('إلغاء الطلب؟'),
                         actions: [
-                          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('لا')),
-                          TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('نعم، إلغاء')),
+                          TextButton(
+                            onPressed: () => Navigator.pop(c, false),
+                            child: const Text('لا'),
+                          ),
+                          TextButton(
+                            onPressed: () => Navigator.pop(c, true),
+                            child: const Text('نعم، إلغاء'),
+                          ),
                         ],
                       ),
                     );
                     if (yes == true && context.mounted) {
-                      await runWithFeedback(context, () => api.call('cancelOrder', {'orderId': o.id}));
+                      await runWithFeedback(
+                        context,
+                        () => api.rpc('cancel_order', {'p_order': o.id}),
+                      );
                     }
                   },
                   child: const Text('إلغاء الطلب'),

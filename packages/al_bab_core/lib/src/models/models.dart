@@ -1,31 +1,37 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
+// Order status names match the strings stored in the database.
+// ignore_for_file: constant_identifier_names
+
+typedef DbRow = Map<String, dynamic>;
 
 class LatLngPoint {
   const LatLngPoint(this.lat, this.lng);
   final double lat;
   final double lng;
 
-  static LatLngPoint? fromMap(Object? v) {
-    if (v is! Map) return null;
-    return LatLngPoint((v['lat'] as num).toDouble(), (v['lng'] as num).toDouble());
+  static LatLngPoint? of(DbRow r, [String prefix = '']) {
+    final lat = r['${prefix}lat'], lng = r['${prefix}lng'];
+    if (lat == null || lng == null) return null;
+    return LatLngPoint((lat as num).toDouble(), (lng as num).toDouble());
   }
-
-  Map<String, double> toMap() => {'lat': lat, 'lng': lng};
 }
 
-DateTime? _ts(Object? v) => v is Timestamp ? v.toDate() : null;
+DateTime? _ts(Object? v) =>
+    v is String ? DateTime.tryParse(v)?.toLocal() : null;
+int _int(Object? v) => (v as num?)?.toInt() ?? 0;
 
 enum AccountStatus { pending, active, suspended, rejected }
 
-AccountStatus _status(Object? v) =>
-    AccountStatus.values.firstWhere((s) => s.name == v, orElse: () => AccountStatus.pending);
+AccountStatus _status(Object? v) => AccountStatus.values.firstWhere(
+  (s) => s.name == v,
+  orElse: () => AccountStatus.pending,
+);
 
 String accountStatusLabel(AccountStatus s) => switch (s) {
-      AccountStatus.pending => 'قيد المراجعة',
-      AccountStatus.active => 'مفعّل',
-      AccountStatus.suspended => 'موقوف',
-      AccountStatus.rejected => 'مرفوض',
-    };
+  AccountStatus.pending => 'قيد المراجعة',
+  AccountStatus.active => 'مفعّل',
+  AccountStatus.suspended => 'موقوف',
+  AccountStatus.rejected => 'مرفوض',
+};
 
 const merchantCategories = {
   'restaurant': 'مطعم',
@@ -37,16 +43,16 @@ const merchantCategories = {
 };
 
 class Merchant {
-  Merchant.fromDoc(DocumentSnapshot<Map<String, dynamic>> doc)
-      : id = doc.id,
-        name = doc.data()?['name'] ?? '',
-        category = doc.data()?['category'] ?? 'other',
-        phone = doc.data()?['phone'] ?? '',
-        address = doc.data()?['address'] ?? '',
-        location = LatLngPoint.fromMap(doc.data()?['location']),
-        photoPath = doc.data()?['photoPath'],
-        status = _status(doc.data()?['status']),
-        createdAt = _ts(doc.data()?['createdAt']);
+  Merchant.fromRow(DbRow r)
+    : id = r['id'],
+      name = r['name'] ?? '',
+      category = r['category'] ?? 'other',
+      phone = r['phone'] ?? '',
+      address = r['address'] ?? '',
+      location = LatLngPoint.of(r),
+      photoPath = r['photo_path'],
+      status = _status(r['status']),
+      createdAt = _ts(r['created_at']);
 
   final String id, name, category, phone, address;
   final LatLngPoint? location;
@@ -58,25 +64,25 @@ class Merchant {
 }
 
 class Courier {
-  Courier.fromDoc(DocumentSnapshot<Map<String, dynamic>> doc)
-      : id = doc.id,
-        name = doc.data()?['name'] ?? '',
-        phone = doc.data()?['phone'] ?? '',
-        status = _status(doc.data()?['status']),
-        balance = (doc.data()?['balance'] as num?)?.toInt() ?? 0,
-        online = doc.data()?['online'] == true,
-        location = LatLngPoint.fromMap(doc.data()?['location']),
-        lastSeenAt = _ts(doc.data()?['lastSeenAt']),
-        activeOrderId = doc.data()?['activeOrderId'],
-        weeklyWarnings = (doc.data()?['warnings']?['count'] as num?)?.toInt() ?? 0,
-        nationalIdFrontPath = doc.data()?['nationalIdFrontPath'],
-        nationalIdBackPath = doc.data()?['nationalIdBackPath'],
-        residenceCardPath = doc.data()?['residenceCardPath'],
-        selfiePath = doc.data()?['selfiePath'],
-        signaturePath = doc.data()?['signaturePath'],
-        pledgeText = doc.data()?['pledgeText'] ?? '',
-        pledgeSignedAt = _ts(doc.data()?['pledgeSignedAt']),
-        createdAt = _ts(doc.data()?['createdAt']);
+  Courier.fromRow(DbRow r)
+    : id = r['id'],
+      name = r['name'] ?? '',
+      phone = r['phone'] ?? '',
+      status = _status(r['status']),
+      balance = _int(r['balance']),
+      online = r['online'] == true,
+      location = LatLngPoint.of(r),
+      lastSeenAt = _ts(r['last_seen_at']),
+      activeOrderId = r['active_order_id'],
+      weeklyWarnings = _int(r['warnings_count']),
+      nationalIdFrontPath = r['national_id_front_path'],
+      nationalIdBackPath = r['national_id_back_path'],
+      residenceCardPath = r['residence_card_path'],
+      selfiePath = r['selfie_path'],
+      signaturePath = r['signature_path'],
+      pledgeText = r['pledge_text'] ?? '',
+      pledgeSignedAt = _ts(r['pledge_signed_at']),
+      createdAt = _ts(r['created_at']);
 
   final String id, name, phone, pledgeText;
   final AccountStatus status;
@@ -85,53 +91,77 @@ class Courier {
   final LatLngPoint? location;
   final DateTime? lastSeenAt, pledgeSignedAt, createdAt;
   final String? activeOrderId;
-  final String? nationalIdFrontPath, nationalIdBackPath, residenceCardPath, selfiePath, signaturePath;
+  final String? nationalIdFrontPath,
+      nationalIdBackPath,
+      residenceCardPath,
+      selfiePath,
+      signaturePath;
 }
 
-// Names match the strings stored in Firestore.
-// ignore: constant_identifier_names
-enum OrderStatus { searching, no_courier, accepted, picked_up, delivered, refused, returned, cancelled }
+enum OrderStatus {
+  searching,
+  no_courier,
+  accepted,
+  picked_up,
+  delivered,
+  refused,
+  returned,
+  cancelled,
+}
 
 String orderStatusLabel(OrderStatus s) => switch (s) {
-      OrderStatus.searching => 'جاري البحث عن مندوب',
-      OrderStatus.no_courier => 'لا يوجد مندوب متاح',
-      OrderStatus.accepted => 'المندوب في الطريق للاستلام',
-      OrderStatus.picked_up => 'المندوب في الطريق للزبون',
-      OrderStatus.delivered => 'تم التوصيل',
-      OrderStatus.refused => 'رفضه الزبون، في الطريق للإرجاع',
-      OrderStatus.returned => 'تم الإرجاع',
-      OrderStatus.cancelled => 'ملغي',
-    };
+  OrderStatus.searching => 'جاري البحث عن مندوب',
+  OrderStatus.no_courier => 'لا يوجد مندوب متاح',
+  OrderStatus.accepted => 'المندوب في الطريق للاستلام',
+  OrderStatus.picked_up => 'المندوب في الطريق للزبون',
+  OrderStatus.delivered => 'تم التوصيل',
+  OrderStatus.refused => 'رفضه الزبون، في الطريق للإرجاع',
+  OrderStatus.returned => 'تم الإرجاع',
+  OrderStatus.cancelled => 'ملغي',
+};
 
 class DeliveryOrder {
-  DeliveryOrder.fromDoc(DocumentSnapshot<Map<String, dynamic>> doc)
-      : id = doc.id,
-        merchantId = doc.data()?['merchantId'] ?? '',
-        merchantName = doc.data()?['merchantName'] ?? '',
-        merchantPhone = doc.data()?['merchantPhone'] ?? '',
-        merchantLocation = LatLngPoint.fromMap(doc.data()?['merchantLocation']),
-        customerPhone = doc.data()?['customerPhone'] ?? '',
-        customerAddress = doc.data()?['customerAddress'] ?? '',
-        zoneName = doc.data()?['zoneName'] ?? '',
-        zoneCenter = LatLngPoint.fromMap(doc.data()?['zoneCenter']),
-        distanceKm = (doc.data()?['distanceKm'] as num?)?.toDouble() ?? 0,
-        itemsPrice = (doc.data()?['itemsPrice'] as num?)?.toInt() ?? 0,
-        deliveryFee = (doc.data()?['deliveryFee'] as num?)?.toInt() ?? 0,
-        receiptPhotoPath = doc.data()?['receiptPhotoPath'],
-        notes = doc.data()?['notes'] ?? '',
-        status = OrderStatus.values.firstWhere((s) => s.name == doc.data()?['status'],
-            orElse: () => OrderStatus.searching),
-        courierId = doc.data()?['courierId'],
-        courierName = doc.data()?['courierName'],
-        courierPhone = doc.data()?['courierPhone'],
-        refusalReason = doc.data()?['refusalReason'],
-        createdAt = _ts(doc.data()?['createdAt']);
+  DeliveryOrder.fromRow(DbRow r)
+    : id = r['id'],
+      merchantId = r['merchant_id'] ?? '',
+      merchantName = r['merchant_name'] ?? '',
+      merchantPhone = r['merchant_phone'] ?? '',
+      merchantLocation = LatLngPoint.of(r, 'merchant_'),
+      customerPhone = r['customer_phone'] ?? '',
+      customerAddress = r['customer_address'] ?? '',
+      zoneName = r['zone_name'] ?? '',
+      zoneCenter = LatLngPoint.of(r, 'zone_'),
+      distanceKm = (r['distance_km'] as num?)?.toDouble() ?? 0,
+      itemsPrice = _int(r['items_price']),
+      deliveryFee = _int(r['delivery_fee']),
+      receiptPhotoPath = r['receipt_photo_path'],
+      notes = r['notes'] ?? '',
+      status = OrderStatus.values.firstWhere(
+        (s) => s.name == r['status'],
+        orElse: () => OrderStatus.searching,
+      ),
+      courierId = r['courier_id'],
+      courierName = r['courier_name'],
+      courierPhone = r['courier_phone'],
+      refusalReason = r['refusal_reason'],
+      createdAt = _ts(r['created_at']);
 
-  final String id, merchantId, merchantName, merchantPhone, customerPhone, customerAddress, zoneName, notes;
+  final String id,
+      merchantId,
+      merchantName,
+      merchantPhone,
+      customerPhone,
+      customerAddress,
+      zoneName,
+      notes;
   final LatLngPoint? merchantLocation, zoneCenter;
   final double distanceKm;
   final int itemsPrice, deliveryFee;
-  final String? receiptPhotoPath, courierId, courierName, courierPhone, refusalReason;
+  final String? receiptPhotoPath,
+      courierId,
+      courierName,
+      courierPhone,
+      refusalReason;
   final OrderStatus status;
   final DateTime? createdAt;
 
@@ -139,26 +169,29 @@ class DeliveryOrder {
   int get totalForCustomer => itemsPrice + deliveryFee;
 
   bool get isOpen => const [
-        OrderStatus.searching,
-        OrderStatus.accepted,
-        OrderStatus.picked_up,
-        OrderStatus.refused,
-      ].contains(status);
+    OrderStatus.searching,
+    OrderStatus.no_courier,
+    OrderStatus.accepted,
+    OrderStatus.picked_up,
+    OrderStatus.refused,
+  ].contains(status);
 }
 
 class Offer {
-  Offer.fromDoc(DocumentSnapshot<Map<String, dynamic>> doc)
-      : id = doc.id,
-        orderId = doc.data()?['orderId'] ?? '',
-        merchantName = doc.data()?['merchantName'] ?? '',
-        merchantLocation = LatLngPoint.fromMap(doc.data()?['merchantLocation']),
-        zoneName = doc.data()?['zoneName'] ?? '',
-        itemsPrice = (doc.data()?['itemsPrice'] as num?)?.toInt() ?? 0,
-        deliveryFee = (doc.data()?['deliveryFee'] as num?)?.toInt() ?? 0,
-        distanceToMerchantKm = (doc.data()?['distanceToMerchantKm'] as num?)?.toDouble() ?? 0,
-        expiresAt = _ts(doc.data()?['expiresAt']) ?? DateTime.now();
+  Offer.fromRow(DbRow r)
+    : id = r['id'],
+      orderId = r['order_id'],
+      status = r['status'] ?? '',
+      merchantName = r['merchant_name'] ?? '',
+      merchantLocation = LatLngPoint.of(r, 'merchant_'),
+      zoneName = r['zone_name'] ?? '',
+      itemsPrice = _int(r['items_price']),
+      deliveryFee = _int(r['delivery_fee']),
+      distanceToMerchantKm =
+          (r['distance_to_merchant_km'] as num?)?.toDouble() ?? 0,
+      expiresAt = _ts(r['expires_at']) ?? DateTime.now();
 
-  final String id, orderId, merchantName, zoneName;
+  final String id, orderId, status, merchantName, zoneName;
   final LatLngPoint? merchantLocation;
   final int itemsPrice, deliveryFee;
   final double distanceToMerchantKm;
@@ -166,35 +199,40 @@ class Offer {
 }
 
 class Zone {
-  Zone.fromDoc(DocumentSnapshot<Map<String, dynamic>> doc)
-      : id = doc.id,
-        name = doc.data()?['name'] ?? '',
-        center = LatLngPoint.fromMap(doc.data()?['center']),
-        active = doc.data()?['active'] != false;
+  Zone.fromRow(DbRow r)
+    : id = r['id'],
+      name = r['name'] ?? '',
+      center = LatLngPoint.of(r),
+      active = r['active'] != false;
 
   final String id, name;
   final LatLngPoint? center;
   final bool active;
+
+  @override
+  bool operator ==(Object other) => other is Zone && other.id == id;
+  @override
+  int get hashCode => id.hashCode;
 }
 
 String walletTypeLabel(String type) => switch (type) {
-      'topup' => 'شحن',
-      'commission' => 'عمولة طلب',
-      'fine' => 'غرامة',
-      'adjustment' => 'تعديل من الإدارة',
-      _ => type,
-    };
+  'topup' => 'شحن',
+  'commission' => 'عمولة طلب',
+  'fine' => 'غرامة',
+  'adjustment' => 'تعديل من الإدارة',
+  _ => type,
+};
 
 class WalletTx {
-  WalletTx.fromDoc(DocumentSnapshot<Map<String, dynamic>> doc)
-      : id = doc.id,
-        courierId = doc.data()?['courierId'] ?? '',
-        type = doc.data()?['type'] ?? '',
-        amount = (doc.data()?['amount'] as num?)?.toInt() ?? 0,
-        balanceAfter = (doc.data()?['balanceAfter'] as num?)?.toInt() ?? 0,
-        note = doc.data()?['note'] ?? '',
-        orderId = doc.data()?['orderId'],
-        createdAt = _ts(doc.data()?['createdAt']);
+  WalletTx.fromRow(DbRow r)
+    : id = r['id'],
+      courierId = r['courier_id'] ?? '',
+      type = r['type'] ?? '',
+      amount = _int(r['amount']),
+      balanceAfter = _int(r['balance_after']),
+      note = r['note'] ?? '',
+      orderId = r['order_id'],
+      createdAt = _ts(r['created_at']);
 
   final String id, courierId, type, note;
   final int amount, balanceAfter;
@@ -202,26 +240,38 @@ class WalletTx {
   final DateTime? createdAt;
 }
 
-/// Business settings set by the admin (config/settings).
+/// Business settings set by the admin (table `settings`).
 class AppSettings {
-  AppSettings.fromMap(Map<String, dynamic>? m)
-      : commissionPerOrder = (m?['commissionPerOrder'] as num?)?.toInt() ?? 250,
-        minTopUp = (m?['minTopUp'] as num?)?.toInt() ?? 10000,
-        offerTimeoutSec = (m?['offerTimeoutSec'] as num?)?.toInt() ?? 10,
-        minDailyOnlineHours = (m?['minDailyOnlineHours'] as num?)?.toInt() ?? 6,
-        warningsBeforeFine = (m?['warningsBeforeFine'] as num?)?.toInt() ?? 4,
-        fineAmount = (m?['fineAmount'] as num?)?.toInt() ?? 1000,
-        feeBands = ((m?['feeBands'] as List?) ??
-                const [
-                  {'maxKm': 3, 'fee': 2000},
-                  {'maxKm': 6, 'fee': 3000},
-                  {'maxKm': 10, 'fee': 4000},
-                  {'maxKm': 15, 'fee': 5000},
-                ])
-            .map((b) => (maxKm: (b['maxKm'] as num).toDouble(), fee: (b['fee'] as num).toInt()))
-            .toList();
+  AppSettings.fromRow(DbRow? r)
+    : commissionPerOrder = (r?['commission_per_order'] as num?)?.toInt() ?? 250,
+      minTopUp = (r?['min_top_up'] as num?)?.toInt() ?? 10000,
+      offerTimeoutSec = (r?['offer_timeout_sec'] as num?)?.toInt() ?? 10,
+      minDailyOnlineHours =
+          (r?['min_daily_online_hours'] as num?)?.toInt() ?? 6,
+      warningsBeforeFine = (r?['warnings_before_fine'] as num?)?.toInt() ?? 4,
+      fineAmount = (r?['fine_amount'] as num?)?.toInt() ?? 1000,
+      feeBands =
+          ((r?['fee_bands'] as List?) ??
+                  const [
+                    {'max_km': 3, 'fee': 2000},
+                    {'max_km': 6, 'fee': 3000},
+                    {'max_km': 10, 'fee': 4000},
+                    {'max_km': 15, 'fee': 5000},
+                  ])
+              .map(
+                (b) => (
+                  maxKm: (b['max_km'] as num).toDouble(),
+                  fee: (b['fee'] as num).toInt(),
+                ),
+              )
+              .toList();
 
-  final int commissionPerOrder, minTopUp, offerTimeoutSec, minDailyOnlineHours, warningsBeforeFine, fineAmount;
+  final int commissionPerOrder,
+      minTopUp,
+      offerTimeoutSec,
+      minDailyOnlineHours,
+      warningsBeforeFine,
+      fineAmount;
   final List<({double maxKm, int fee})> feeBands;
 
   /// Same rule as the server: first band that covers the distance.

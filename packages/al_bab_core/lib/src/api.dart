@@ -1,87 +1,134 @@
 import 'dart:math' as math;
 
-import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:cloud_functions/cloud_functions.dart';
-import 'package:firebase_auth/firebase_auth.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'models/models.dart';
 
-/// Must match REGION in functions/src/region.ts.
-const functionsRegion = 'europe-west1';
-
-/// Thin wrapper over the Cloud Functions callables and Firestore reads.
+/// Calls to the database functions in supabase/schema.sql, plus live reads.
 class AlBabApi {
   AlBabApi._();
   static final instance = AlBabApi._();
 
-  FirebaseFirestore get db => FirebaseFirestore.instance;
-  FirebaseFunctions get _fn => FirebaseFunctions.instanceFor(region: functionsRegion);
-  String? get uid => FirebaseAuth.instance.currentUser?.uid;
+  SupabaseClient get db => Supabase.instance.client;
+  String? get uid => db.auth.currentUser?.id;
 
-  Future<Map<String, dynamic>> call(String name, [Map<String, dynamic>? data]) async {
+  /// Calls a database function and turns its Arabic error into [AlBabException].
+  Future<T?> rpc<T>(String fn, [Map<String, dynamic>? params]) async {
     try {
-      final res = await _fn.httpsCallable(name).call<Object?>(data ?? const {});
-      final v = res.data;
-      return v is Map ? Map<String, dynamic>.from(v) : <String, dynamic>{};
-    } on FirebaseFunctionsException catch (e) {
-      throw AlBabException(e.message ?? 'حدث خطأ، حاول مرة أخرى');
+      return await db.rpc(fn, params: params) as T?;
+    } on PostgrestException catch (e) {
+      throw AlBabException(e.message);
     }
   }
 
-  /// The role stored in the user's token: admin, merchant, courier or null.
-  Future<String?> currentRole({bool refresh = false}) async {
-    final user = FirebaseAuth.instance.currentUser;
-    if (user == null) return null;
-    final token = await user.getIdTokenResult(refresh);
-    return token.claims?['role'] as String?;
+  /// admin, merchant, courier, or null if the account has no profile yet.
+  Future<String?> myRole() async {
+    final row = await db
+        .from('profiles')
+        .select('role')
+        .eq('id', uid!)
+        .maybeSingle();
+    return row?['role'] as String?;
   }
 
-  // ---- Reads ----
+  // ---- Live reads (they update by themselves) ----
 
-  Stream<AppSettings> settings() =>
-      db.doc('config/settings').snapshots().map((s) => AppSettings.fromMap(s.data()));
+  Stream<AppSettings> settings() => db
+      .from('settings')
+      .stream(primaryKey: ['id'])
+      .map((rows) => AppSettings.fromRow(rows.firstOrNull));
 
-  Stream<List<Zone>> zones() => db
-      .collection('zones')
-      .orderBy('name')
-      .snapshots()
-      .map((q) => q.docs.map(Zone.fromDoc).where((z) => z.active).toList());
+  Stream<List<Zone>> zones({bool activeOnly = true}) => db
+      .from('zones')
+      .stream(primaryKey: ['id'])
+      .order('name', ascending: true)
+      .map(
+        (rows) => rows
+            .map(Zone.fromRow)
+            .where((z) => !activeOnly || z.active)
+            .toList(),
+      );
 
-  Stream<DeliveryOrder> order(String id) =>
-      db.collection('orders').doc(id).snapshots().where((s) => s.exists).map(DeliveryOrder.fromDoc);
+  Stream<Merchant?> merchant(String id) => db
+      .from('merchants')
+      .stream(primaryKey: ['id'])
+      .eq('id', id)
+      .map((rows) => rows.isEmpty ? null : Merchant.fromRow(rows.first));
 
-  Stream<List<DeliveryOrder>> merchantOrders(String merchantId, {int limit = 50}) => db
-      .collection('orders')
-      .where('merchantId', isEqualTo: merchantId)
-      .orderBy('createdAt', descending: true)
+  Stream<List<Merchant>> merchants() => db
+      .from('merchants')
+      .stream(primaryKey: ['id'])
+      .map((rows) => rows.map(Merchant.fromRow).toList());
+
+  Stream<Courier?> courier(String id) => db
+      .from('couriers')
+      .stream(primaryKey: ['id'])
+      .eq('id', id)
+      .map((rows) => rows.isEmpty ? null : Courier.fromRow(rows.first));
+
+  Stream<List<Courier>> couriers() => db
+      .from('couriers')
+      .stream(primaryKey: ['id'])
+      .map((rows) => rows.map(Courier.fromRow).toList());
+
+  Stream<DeliveryOrder?> order(String id) => db
+      .from('orders')
+      .stream(primaryKey: ['id'])
+      .eq('id', id)
+      .map((rows) => rows.isEmpty ? null : DeliveryOrder.fromRow(rows.first));
+
+  Stream<List<DeliveryOrder>> merchantOrders(
+    String merchantId, {
+    int limit = 100,
+  }) => db
+      .from('orders')
+      .stream(primaryKey: ['id'])
+      .eq('merchant_id', merchantId)
+      .order('created_at')
       .limit(limit)
-      .snapshots()
-      .map((q) => q.docs.map(DeliveryOrder.fromDoc).toList());
+      .map((rows) => rows.map(DeliveryOrder.fromRow).toList());
 
-  Stream<List<DeliveryOrder>> courierOrders(String courierId, {int limit = 50}) => db
-      .collection('orders')
-      .where('courierId', isEqualTo: courierId)
-      .orderBy('createdAt', descending: true)
+  Stream<List<DeliveryOrder>> courierOrders(
+    String courierId, {
+    int limit = 100,
+  }) => db
+      .from('orders')
+      .stream(primaryKey: ['id'])
+      .eq('courier_id', courierId)
+      .order('created_at')
       .limit(limit)
-      .snapshots()
-      .map((q) => q.docs.map(DeliveryOrder.fromDoc).toList());
+      .map((rows) => rows.map(DeliveryOrder.fromRow).toList());
+
+  Stream<List<DeliveryOrder>> allOrders({int limit = 300}) => db
+      .from('orders')
+      .stream(primaryKey: ['id'])
+      .order('created_at')
+      .limit(limit)
+      .map((rows) => rows.map(DeliveryOrder.fromRow).toList());
 
   /// Offers waiting for this courier. An offer leaves this stream the moment
-  /// another courier accepts it (the server marks it "taken").
+  /// another courier accepts it, it is cancelled, or its time runs out.
   Stream<List<Offer>> pendingOffers(String courierId) => db
-      .collection('offers')
-      .where('courierId', isEqualTo: courierId)
-      .where('status', isEqualTo: 'pending')
-      .snapshots()
-      .map((q) => q.docs.map(Offer.fromDoc).toList());
+      .from('offers')
+      .stream(primaryKey: ['id'])
+      .eq('courier_id', courierId)
+      .map(
+        (rows) => rows
+            .map(Offer.fromRow)
+            .where((o) => o.status == 'pending')
+            .toList(),
+      );
 
-  Stream<List<WalletTx>> walletTransactions(String courierId, {int limit = 100}) => db
-      .collection('walletTransactions')
-      .where('courierId', isEqualTo: courierId)
-      .orderBy('createdAt', descending: true)
+  Stream<List<WalletTx>> walletTransactions(
+    String courierId, {
+    int limit = 100,
+  }) => db
+      .from('wallet_transactions')
+      .stream(primaryKey: ['id'])
+      .eq('courier_id', courierId)
+      .order('created_at')
       .limit(limit)
-      .snapshots()
-      .map((q) => q.docs.map(WalletTx.fromDoc).toList());
+      .map((rows) => rows.map(WalletTx.fromRow).toList());
 }
 
 class AlBabException implements Exception {
@@ -91,13 +138,16 @@ class AlBabException implements Exception {
   String toString() => message;
 }
 
-/// Great-circle distance in km (same formula as the server).
+/// Great-circle distance in km (same formula as the database).
 double distanceKm(LatLngPoint a, LatLngPoint b) {
   const r = 6371.0;
   double rad(double d) => d * math.pi / 180;
   final dLat = rad(b.lat - a.lat);
   final dLng = rad(b.lng - a.lng);
-  final h = math.pow(math.sin(dLat / 2), 2) +
-      math.cos(rad(a.lat)) * math.cos(rad(b.lat)) * math.pow(math.sin(dLng / 2), 2);
+  final h =
+      math.pow(math.sin(dLat / 2), 2) +
+      math.cos(rad(a.lat)) *
+          math.cos(rad(b.lat)) *
+          math.pow(math.sin(dLng / 2), 2);
   return 2 * r * math.asin(math.min(1, math.sqrt(h)));
 }

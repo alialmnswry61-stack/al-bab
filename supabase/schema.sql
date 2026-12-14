@@ -1,0 +1,720 @@
+-- =====================================================================
+-- علباب (Al-Bab) — database, rules and business logic for Supabase.
+-- Run this whole file once in Supabase: SQL Editor -> New query -> Run.
+-- Then run platform.sql (storage, realtime, timers).
+--
+-- Clients only READ tables (row level security). Every change goes through
+-- the functions below (security definer), so nobody can change a wallet
+-- balance or an order status from their phone.
+-- Money is whole Iraqi dinars (IQD). Times are stored in UTC.
+-- =====================================================================
+
+-- ---------- Settings (one row, editable by the admin) ----------
+create table if not exists settings (
+  id int primary key default 1 check (id = 1),
+  commission_per_order int not null default 250,      -- deducted at delivery
+  min_top_up int not null default 10000,
+  offer_timeout_sec int not null default 10,
+  dispatch_radii_km numeric[] not null default '{3,5,8,12}',
+  -- Fixed fee per area, by the area's distance from the merchant.
+  fee_bands jsonb not null default '[{"max_km":3,"fee":2000},{"max_km":6,"fee":3000},{"max_km":10,"fee":4000},{"max_km":15,"fee":5000}]',
+  min_daily_online_hours int not null default 6,
+  warnings_before_fine int not null default 4,
+  fine_amount int not null default 1000
+);
+insert into settings (id) values (1) on conflict do nothing;
+
+-- ---------- Accounts ----------
+create table if not exists profiles (
+  id uuid primary key references auth.users (id) on delete cascade,
+  role text not null check (role in ('admin', 'merchant', 'courier')),
+  created_at timestamptz not null default now()
+);
+
+create table if not exists merchants (
+  id uuid primary key references auth.users (id) on delete cascade,
+  name text not null,
+  category text not null,
+  phone text not null,
+  address text not null default '',
+  lat double precision not null,
+  lng double precision not null,
+  photo_path text,
+  status text not null default 'pending' check (status in ('pending', 'active', 'suspended', 'rejected')),
+  status_note text not null default '',
+  approved_at timestamptz,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists couriers (
+  id uuid primary key references auth.users (id) on delete cascade,
+  name text not null,
+  phone text not null,
+  national_id_front_path text not null,
+  national_id_back_path text not null,
+  residence_card_path text not null,
+  selfie_path text not null,
+  signature_path text not null,
+  pledge_text text not null,
+  pledge_signed_at timestamptz not null default now(),
+  status text not null default 'pending' check (status in ('pending', 'active', 'suspended', 'rejected')),
+  status_note text not null default '',
+  balance int not null default 0,
+  online boolean not null default false,
+  lat double precision,
+  lng double precision,
+  last_seen_at timestamptz,
+  active_order_id uuid,
+  warnings_week date,                 -- Saturday that starts the week
+  warnings_count int not null default 0,
+  approved_at timestamptz,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists zones (
+  id uuid primary key default gen_random_uuid(),
+  name text not null,
+  lat double precision not null,
+  lng double precision not null,
+  active boolean not null default true
+);
+
+-- ---------- Orders ----------
+create table if not exists orders (
+  id uuid primary key default gen_random_uuid(),
+  merchant_id uuid not null references merchants (id),
+  merchant_name text not null,
+  merchant_phone text not null,
+  merchant_lat double precision not null,
+  merchant_lng double precision not null,
+  customer_phone text not null,
+  customer_address text not null default '',
+  zone_id uuid references zones (id),
+  zone_name text not null,
+  zone_lat double precision not null,
+  zone_lng double precision not null,
+  distance_km numeric not null,
+  items_price int not null check (items_price >= 0),
+  delivery_fee int not null,
+  receipt_photo_path text,
+  notes text not null default '',
+  status text not null default 'searching' check (status in
+    ('searching', 'no_courier', 'accepted', 'picked_up', 'delivered', 'refused', 'returned', 'cancelled')),
+  courier_id uuid references couriers (id),
+  courier_name text,
+  courier_phone text,
+  dispatch_attempt int not null default 0,
+  dispatch_round int not null default -1,
+  round_expires_at timestamptz,
+  offered_to uuid[] not null default '{}',
+  refusal_reason text,
+  commission int,
+  cancelled_by text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  accepted_at timestamptz,
+  picked_up_at timestamptz,
+  delivered_at timestamptz,
+  refused_at timestamptz,
+  returned_at timestamptz
+);
+create index if not exists orders_merchant_idx on orders (merchant_id, created_at desc);
+create index if not exists orders_courier_idx on orders (courier_id, created_at desc);
+create index if not exists orders_searching_idx on orders (round_expires_at) where status = 'searching';
+
+create table if not exists offers (
+  id uuid primary key default gen_random_uuid(),
+  order_id uuid not null references orders (id) on delete cascade,
+  courier_id uuid not null references couriers (id),
+  status text not null default 'pending' check (status in ('pending', 'accepted', 'rejected', 'expired', 'taken', 'cancelled')),
+  expires_at timestamptz not null,
+  distance_to_merchant_km numeric not null,
+  -- Copied so the courier sees the offer without reading the order.
+  merchant_name text not null,
+  merchant_lat double precision not null,
+  merchant_lng double precision not null,
+  zone_name text not null,
+  items_price int not null,
+  delivery_fee int not null,
+  created_at timestamptz not null default now(),
+  unique (order_id, courier_id)
+);
+create index if not exists offers_courier_idx on offers (courier_id, status);
+
+create table if not exists wallet_transactions (
+  id uuid primary key default gen_random_uuid(),
+  courier_id uuid not null references couriers (id),
+  type text not null check (type in ('topup', 'commission', 'fine', 'adjustment')),
+  amount int not null,
+  balance_after int not null,
+  method text,
+  reference text not null default '',
+  order_id uuid references orders (id),
+  note text not null default '',
+  created_by uuid,          -- admin who did it; null = system
+  created_at timestamptz not null default now()
+);
+create index if not exists wallet_courier_idx on wallet_transactions (courier_id, created_at desc);
+
+create table if not exists activity_days (
+  courier_id uuid not null references couriers (id) on delete cascade,
+  day date not null,        -- Baghdad calendar day
+  online_seconds int not null default 0,
+  reviewed boolean not null default false,
+  warned boolean not null default false,
+  fined boolean not null default false,
+  primary key (courier_id, day)
+);
+
+-- =====================================================================
+-- Helpers
+-- =====================================================================
+create or replace function my_role() returns text
+language sql stable security definer set search_path = public as $$
+  select role from profiles where id = auth.uid()
+$$;
+
+create or replace function is_admin() returns boolean
+language sql stable as $$ select coalesce(my_role() = 'admin', false) $$;
+
+create or replace function fail(msg text) returns void
+language plpgsql as $$ begin raise exception using message = msg, errcode = 'P0001'; end $$;
+
+create or replace function require_role(r text) returns uuid
+language plpgsql stable security definer set search_path = public as $$
+begin
+  if auth.uid() is null then perform fail('يجب تسجيل الدخول'); end if;
+  if coalesce(my_role(), '') <> r then perform fail('ليست لديك صلاحية لهذا الإجراء'); end if;
+  return auth.uid();
+end $$;
+
+create or replace function distance_km(lat1 double precision, lng1 double precision,
+                                       lat2 double precision, lng2 double precision)
+returns double precision language sql immutable as $$
+  select 2 * 6371 * asin(least(1, sqrt(
+    power(sin(radians(lat2 - lat1) / 2), 2) +
+    cos(radians(lat1)) * cos(radians(lat2)) * power(sin(radians(lng2 - lng1) / 2), 2))))
+$$;
+
+-- Fee for an area at `km` from the merchant; null = out of coverage.
+create or replace function fee_for_distance(km double precision) returns int
+language sql stable as $$
+  select (b->>'fee')::int
+  from settings s, jsonb_array_elements(s.fee_bands) b
+  where km <= (b->>'max_km')::numeric
+  order by (b->>'max_km')::numeric
+  limit 1
+$$;
+
+create or replace function baghdad_day(t timestamptz) returns date
+language sql immutable as $$ select (t at time zone 'Asia/Baghdad')::date $$;
+
+-- Weeks start on Saturday (Iraqi working week).
+create or replace function week_start(d date) returns date
+language sql immutable as $$ select d - ((extract(dow from d)::int + 1) % 7) $$;
+
+create or replace function storage_path_ok(p text) returns boolean
+language sql stable as $$
+  select p is not null and p like auth.uid()::text || '/%' and position('..' in p) = 0
+$$;
+
+create or replace function normalize_phone(p text) returns text
+language plpgsql immutable as $$
+declare d text := regexp_replace(coalesce(p, ''), '[^0-9]', '', 'g');
+begin
+  if d like '964%' then d := substr(d, 4); end if;
+  if d like '0%' then d := substr(d, 2); end if;
+  if d !~ '^7[0-9]{9}$' then return null; end if;
+  return '+964' || d;
+end $$;
+
+-- =====================================================================
+-- Registration
+-- =====================================================================
+create or replace function account_phone() returns text
+language sql stable security definer set search_path = public, auth as $$
+  select coalesce(normalize_phone(phone), phone) from auth.users where id = auth.uid()
+$$;
+
+create or replace function register_merchant(p_name text, p_category text, p_address text,
+                                             p_lat double precision, p_lng double precision,
+                                             p_photo_path text default null)
+returns text language plpgsql security definer set search_path = public as $$
+declare uid uuid := auth.uid(); existing text;
+begin
+  if uid is null then perform fail('يجب تسجيل الدخول'); end if;
+  if exists (select 1 from profiles where id = uid and role <> 'merchant') then
+    perform fail('هذا الرقم مسجل بنوع حساب آخر');
+  end if;
+  select status into existing from merchants where id = uid;
+  if existing is not null and existing <> 'pending' then perform fail('الحساب مسجل مسبقاً'); end if;
+  if coalesce(trim(p_name), '') = '' then perform fail('اكتب اسم النشاط'); end if;
+  if p_category not in ('restaurant', 'boutique', 'stationery', 'pharmacy', 'market', 'other') then
+    perform fail('نوع النشاط غير صحيح');
+  end if;
+  if p_lat is null or p_lng is null then perform fail('حدد الموقع'); end if;
+  if p_photo_path is not null and not storage_path_ok(p_photo_path) then perform fail('الصورة غير صحيحة'); end if;
+
+  insert into profiles (id, role) values (uid, 'merchant') on conflict (id) do nothing;
+  insert into merchants (id, name, category, phone, address, lat, lng, photo_path)
+  values (uid, left(trim(p_name), 80), p_category, account_phone(), left(coalesce(p_address, ''), 200),
+          p_lat, p_lng, p_photo_path)
+  on conflict (id) do update set name = excluded.name, category = excluded.category,
+    address = excluded.address, lat = excluded.lat, lng = excluded.lng, photo_path = excluded.photo_path;
+  return 'pending';
+end $$;
+
+create or replace function courier_pledge() returns text language sql immutable as $$
+  select 'أتعهد بأن صاحب تطبيق علباب غير مسؤول قانونياً وعشائرياً عن أي حادث أتعرض له أثناء العمل، وأتحمل مسؤولية ذلك بالكامل.'::text
+$$;
+
+create or replace function register_courier(p_name text, p_national_id_front_path text,
+                                            p_national_id_back_path text, p_residence_card_path text,
+                                            p_selfie_path text, p_signature_path text,
+                                            p_pledge_accepted boolean)
+returns text language plpgsql security definer set search_path = public as $$
+declare uid uuid := auth.uid(); existing text;
+begin
+  if uid is null then perform fail('يجب تسجيل الدخول'); end if;
+  if exists (select 1 from profiles where id = uid and role <> 'courier') then
+    perform fail('هذا الرقم مسجل بنوع حساب آخر');
+  end if;
+  select status into existing from couriers where id = uid;
+  if existing is not null and existing <> 'pending' then perform fail('الحساب مسجل مسبقاً'); end if;
+  if p_pledge_accepted is not true then perform fail('يجب الموافقة على التعهد'); end if;
+  if coalesce(trim(p_name), '') = '' then perform fail('اكتب الاسم'); end if;
+  if not (storage_path_ok(p_national_id_front_path) and storage_path_ok(p_national_id_back_path)
+          and storage_path_ok(p_residence_card_path) and storage_path_ok(p_selfie_path)
+          and storage_path_ok(p_signature_path)) then
+    perform fail('أكمل كل الصور والتوقيع');
+  end if;
+
+  insert into profiles (id, role) values (uid, 'courier') on conflict (id) do nothing;
+  insert into couriers (id, name, phone, national_id_front_path, national_id_back_path,
+                        residence_card_path, selfie_path, signature_path, pledge_text)
+  values (uid, left(trim(p_name), 80), account_phone(), p_national_id_front_path, p_national_id_back_path,
+          p_residence_card_path, p_selfie_path, p_signature_path,
+          'أنا ' || left(trim(p_name), 80) || ' ' || courier_pledge())
+  on conflict (id) do update set name = excluded.name,
+    national_id_front_path = excluded.national_id_front_path,
+    national_id_back_path = excluded.national_id_back_path,
+    residence_card_path = excluded.residence_card_path, selfie_path = excluded.selfie_path,
+    signature_path = excluded.signature_path, pledge_text = excluded.pledge_text, pledge_signed_at = now();
+  return 'pending';
+end $$;
+
+-- =====================================================================
+-- Dispatch: offer the order to nearby free couriers, round by round.
+-- A timer (platform.sql) calls dispatch_tick() every 5 seconds, which moves
+-- to the next, wider round once the current offers have expired.
+-- =====================================================================
+create or replace function run_dispatch_round(p_order uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare
+  s settings%rowtype;
+  o orders%rowtype;
+  r int;
+  radius numeric;
+  offered uuid[];
+begin
+  select * into s from settings where id = 1;
+  select * into o from orders where id = p_order for update;
+  if not found or o.status <> 'searching' then return; end if;
+
+  update offers set status = 'expired' where order_id = p_order and status = 'pending';
+
+  r := o.dispatch_round + 1;
+  if r >= coalesce(array_length(s.dispatch_radii_km, 1), 0) then
+    update orders set status = 'no_courier', round_expires_at = null, updated_at = now() where id = p_order;
+    return;
+  end if;
+  radius := s.dispatch_radii_km[r + 1];
+
+  with chosen as (
+    select c.id, distance_km(c.lat, c.lng, o.merchant_lat, o.merchant_lng) as km
+    from couriers c
+    where c.status = 'active' and c.online and c.active_order_id is null
+      and c.balance >= s.commission_per_order
+      and c.last_seen_at > now() - interval '3 minutes'
+      and c.lat is not null
+      and not (c.id = any (o.offered_to))
+  ), ins as (
+    insert into offers (order_id, courier_id, expires_at, distance_to_merchant_km, merchant_name,
+                        merchant_lat, merchant_lng, zone_name, items_price, delivery_fee)
+    select o.id, chosen.id, now() + make_interval(secs => s.offer_timeout_sec),
+           round(chosen.km::numeric, 1), o.merchant_name, o.merchant_lat, o.merchant_lng,
+           o.zone_name, o.items_price, o.delivery_fee
+    from chosen where chosen.km <= radius
+    on conflict (order_id, courier_id) do nothing
+    returning courier_id
+  )
+  select coalesce(array_agg(courier_id), '{}') into offered from ins;
+
+  -- +1s so a courier pressing "accept" at the last moment is not cut off.
+  -- With nobody offered we still wait, since a courier may come online.
+  update orders set dispatch_round = r,
+    round_expires_at = now() + make_interval(secs => s.offer_timeout_sec + 1),
+    offered_to = o.offered_to || offered, updated_at = now()
+  where id = p_order;
+end $$;
+
+create or replace function dispatch_tick() returns int
+language plpgsql security definer set search_path = public as $$
+declare oid uuid; n int := 0;
+begin
+  -- Offers whose 10 seconds ran out disappear from the courier's screen.
+  update offers set status = 'expired' where status = 'pending' and expires_at < now() - interval '1 second';
+  for oid in select id from orders where status = 'searching' and round_expires_at <= now() loop
+    perform run_dispatch_round(oid);
+    n := n + 1;
+  end loop;
+  return n;
+end $$;
+
+create or replace function create_order(p_zone_id uuid, p_customer_phone text, p_items_price int,
+                                        p_customer_address text default '', p_notes text default '',
+                                        p_receipt_photo_path text default null)
+returns uuid language plpgsql security definer set search_path = public as $$
+declare uid uuid := require_role('merchant'); m merchants%rowtype; z zones%rowtype;
+        km double precision; fee int; phone text; new_id uuid;
+begin
+  select * into m from merchants where id = uid;
+  if m.status is distinct from 'active' then perform fail('الحساب غير مفعّل من الإدارة'); end if;
+  select * into z from zones where id = p_zone_id and active;
+  if not found then perform fail('المنطقة غير موجودة'); end if;
+  km := distance_km(m.lat, m.lng, z.lat, z.lng);
+  fee := fee_for_distance(km);
+  if fee is null then perform fail('المنطقة خارج نطاق التوصيل'); end if;
+  phone := normalize_phone(p_customer_phone);
+  if phone is null then perform fail('رقم الزبون غير صحيح'); end if;
+  if p_items_price is null or p_items_price < 0 then perform fail('سعر الطلب غير صحيح'); end if;
+  if p_receipt_photo_path is not null and not storage_path_ok(p_receipt_photo_path) then
+    perform fail('صورة الوصل غير صحيحة');
+  end if;
+
+  insert into orders (merchant_id, merchant_name, merchant_phone, merchant_lat, merchant_lng,
+                      customer_phone, customer_address, zone_id, zone_name, zone_lat, zone_lng,
+                      distance_km, items_price, delivery_fee, receipt_photo_path, notes)
+  values (uid, m.name, m.phone, m.lat, m.lng, phone, left(coalesce(p_customer_address, ''), 300),
+          z.id, z.name, z.lat, z.lng, round(km::numeric, 1), p_items_price, fee,
+          p_receipt_photo_path, left(coalesce(p_notes, ''), 500))
+  returning id into new_id;
+  perform run_dispatch_round(new_id);
+  return new_id;
+end $$;
+
+create or replace function retry_dispatch(p_order uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := require_role('merchant');
+begin
+  update orders set status = 'searching', dispatch_attempt = dispatch_attempt + 1, dispatch_round = -1,
+    offered_to = '{}', updated_at = now()
+  where id = p_order and merchant_id = uid and status = 'no_courier';
+  if not found then perform fail('لا يمكن إعادة الطلب الآن'); end if;
+  delete from offers where order_id = p_order and status in ('expired', 'rejected');
+  perform run_dispatch_round(p_order);
+end $$;
+
+-- First courier to accept gets the order; the offer vanishes for the others.
+create or replace function accept_offer(p_order uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := require_role('courier'); s settings%rowtype; c couriers%rowtype;
+        o orders%rowtype; f offers%rowtype;
+begin
+  select * into s from settings where id = 1;
+  select * into o from orders where id = p_order for update;
+  select * into c from couriers where id = uid for update;
+  select * into f from offers where order_id = p_order and courier_id = uid;
+  if o.id is null or f.id is null then perform fail('الطلب غير موجود'); end if;
+  if o.status <> 'searching' then perform fail('أخذ مندوب آخر هذا الطلب'); end if;
+  if f.status <> 'pending' or f.expires_at + interval '1 second' < now() then perform fail('انتهى وقت العرض'); end if;
+  if c.status <> 'active' then perform fail('الحساب غير مفعّل من الإدارة'); end if;
+  if c.active_order_id is not null then perform fail('لديك طلب قيد التوصيل'); end if;
+  if c.balance < s.commission_per_order then perform fail('رصيدك غير كافٍ، اشحن محفظتك'); end if;
+
+  update orders set status = 'accepted', courier_id = uid, courier_name = c.name, courier_phone = c.phone,
+    accepted_at = now(), round_expires_at = null, updated_at = now() where id = p_order;
+  update offers set status = 'accepted' where id = f.id;
+  update offers set status = 'taken' where order_id = p_order and status = 'pending';
+  update couriers set active_order_id = p_order where id = uid;
+end $$;
+
+create or replace function reject_offer(p_order uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := require_role('courier');
+begin
+  update offers set status = 'rejected' where order_id = p_order and courier_id = uid and status = 'pending';
+end $$;
+
+-- Courier collected the order and paid the merchant in cash.
+create or replace function mark_picked_up(p_order uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := require_role('courier');
+begin
+  update orders set status = 'picked_up', picked_up_at = now(), updated_at = now()
+  where id = p_order and courier_id = uid and status = 'accepted';
+  if not found then perform fail('لا يمكن تنفيذ هذه الخطوة الآن'); end if;
+end $$;
+
+-- Delivered: the commission is deducted from the wallet now. Returns the new balance.
+create or replace function mark_delivered(p_order uuid) returns int
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := require_role('courier'); s settings%rowtype; bal int;
+begin
+  select * into s from settings where id = 1;
+  update orders set status = 'delivered', commission = s.commission_per_order, delivered_at = now(), updated_at = now()
+  where id = p_order and courier_id = uid and status = 'picked_up';
+  if not found then perform fail('لا يمكن تنفيذ هذه الخطوة الآن'); end if;
+
+  update couriers set balance = balance - s.commission_per_order, active_order_id = null
+  where id = uid returning balance into bal;
+  insert into wallet_transactions (courier_id, type, amount, balance_after, order_id)
+  values (uid, 'commission', -s.commission_per_order, bal, p_order);
+  if bal < s.commission_per_order then update couriers set online = false where id = uid; end if;
+  return bal;
+end $$;
+
+-- Customer refused: the courier brings it back. No commission.
+create or replace function mark_refused(p_order uuid, p_reason text) returns void
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := require_role('courier');
+begin
+  if coalesce(trim(p_reason), '') = '' then perform fail('اكتب سبب الرفض'); end if;
+  update orders set status = 'refused', refusal_reason = left(trim(p_reason), 300), refused_at = now(), updated_at = now()
+  where id = p_order and courier_id = uid and status = 'picked_up';
+  if not found then perform fail('لا يمكن تنفيذ هذه الخطوة الآن'); end if;
+end $$;
+
+-- Merchant (or admin) confirms the refused order is back and the courier got
+-- their cash back. This frees the courier for new orders.
+create or replace function confirm_return(p_order uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare cid uuid;
+begin
+  if auth.uid() is null then perform fail('يجب تسجيل الدخول'); end if;
+  update orders set status = 'returned', returned_at = now(), updated_at = now()
+  where id = p_order and status = 'refused' and (merchant_id = auth.uid() or is_admin())
+  returning courier_id into cid;
+  if not found then perform fail('لا يمكن تنفيذ هذه الخطوة الآن'); end if;
+  update couriers set active_order_id = null where id = cid and active_order_id = p_order;
+end $$;
+
+-- Merchant or admin cancels before pickup.
+create or replace function cancel_order(p_order uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare cid uuid;
+begin
+  if auth.uid() is null then perform fail('يجب تسجيل الدخول'); end if;
+  update orders set status = 'cancelled', cancelled_by = case when is_admin() then 'admin' else 'merchant' end,
+    round_expires_at = null, updated_at = now()
+  where id = p_order and status in ('searching', 'no_courier', 'accepted')
+    and (merchant_id = auth.uid() or is_admin())
+  returning courier_id into cid;
+  if not found then perform fail('لا يمكن إلغاء الطلب بعد استلامه'); end if;
+  update offers set status = 'cancelled' where order_id = p_order and status = 'pending';
+  if cid is not null then update couriers set active_order_id = null where id = cid and active_order_id = p_order; end if;
+end $$;
+
+-- =====================================================================
+-- Courier presence and working hours
+-- =====================================================================
+-- Called when going online/offline and every 60 s while online.
+create or replace function courier_heartbeat(p_online boolean, p_lat double precision default null,
+                                             p_lng double precision default null)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare uid uuid := require_role('courier'); s settings%rowtype; c couriers%rowtype;
+        credit int := 0; today date := baghdad_day(now()); secs int;
+begin
+  select * into s from settings where id = 1;
+  select * into c from couriers where id = uid for update;
+  if c.status <> 'active' then perform fail('الحساب غير مفعّل من الإدارة'); end if;
+  if p_online and c.balance < s.commission_per_order and c.active_order_id is null then
+    update couriers set online = false where id = uid;
+    perform fail('رصيدك نفد، اشحن محفظتك لتعمل');
+  end if;
+  -- Gaps longer than 2 minutes (app closed, no network) count as 2 minutes.
+  if c.online and c.last_seen_at is not null then
+    credit := least(greatest(extract(epoch from now() - c.last_seen_at)::int, 0), 120);
+  end if;
+  insert into activity_days (courier_id, day, online_seconds) values (uid, today, credit)
+  on conflict (courier_id, day) do update set online_seconds = activity_days.online_seconds + credit
+  returning online_seconds into secs;
+  update couriers set online = p_online, last_seen_at = now(),
+    lat = coalesce(p_lat, lat), lng = coalesce(p_lng, lng)
+  where id = uid;
+  return jsonb_build_object('online', p_online, 'today_seconds', secs,
+                            'required_seconds', s.min_daily_online_hours * 3600);
+end $$;
+
+-- Nightly (00:10 Baghdad): a courier online less than the minimum yesterday
+-- gets a warning; warnings reset each Saturday. From the configured number
+-- of warnings in a week, each warning also deducts a fine from the wallet.
+create or replace function daily_activity_review(p_day date default null) returns int
+language plpgsql security definer set search_path = public as $$
+declare s settings%rowtype; d date := coalesce(p_day, baghdad_day(now()) - 1); wk date := week_start(d);
+        c couriers%rowtype; secs int; cnt int; bal int; n int := 0;
+begin
+  select * into s from settings where id = 1;
+  for c in select * from couriers where status = 'active'
+             and (approved_at is null or baghdad_day(approved_at) < d) for update loop
+    insert into activity_days (courier_id, day) values (c.id, d) on conflict do nothing;
+    if (select reviewed from activity_days where courier_id = c.id and day = d) then continue; end if;
+    select online_seconds into secs from activity_days where courier_id = c.id and day = d;
+    if secs >= s.min_daily_online_hours * 3600 then
+      update activity_days set reviewed = true where courier_id = c.id and day = d;
+      continue;
+    end if;
+    cnt := case when c.warnings_week = wk then c.warnings_count else 0 end + 1;
+    update couriers set warnings_week = wk, warnings_count = cnt where id = c.id;
+    if cnt >= s.warnings_before_fine then
+      update couriers set balance = balance - s.fine_amount where id = c.id returning balance into bal;
+      insert into wallet_transactions (courier_id, type, amount, balance_after, note)
+      values (c.id, 'fine', -s.fine_amount, bal, 'غرامة قلة ساعات العمل (' || d || ')');
+      if bal < s.commission_per_order then update couriers set online = false where id = c.id; end if;
+    end if;
+    update activity_days set reviewed = true, warned = true, fined = (cnt >= s.warnings_before_fine)
+    where courier_id = c.id and day = d;
+    n := n + 1;
+  end loop;
+  return n;
+end $$;
+
+-- =====================================================================
+-- Admin
+-- =====================================================================
+create or replace function set_account_status(p_kind text, p_id uuid, p_status text, p_note text default '')
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  perform require_role('admin');
+  if p_status not in ('active', 'suspended', 'rejected') then perform fail('الحالة غير صحيحة'); end if;
+  if p_kind = 'merchant' then
+    update merchants set status = p_status, status_note = coalesce(p_note, ''),
+      approved_at = case when p_status = 'active' then coalesce(approved_at, now()) else approved_at end
+    where id = p_id;
+  elsif p_kind = 'courier' then
+    update couriers set status = p_status, status_note = coalesce(p_note, ''),
+      online = case when p_status = 'active' then online else false end,
+      approved_at = case when p_status = 'active' then coalesce(approved_at, now()) else approved_at end
+    where id = p_id;
+  else
+    perform fail('نوع الحساب غير صحيح');
+  end if;
+  if not found then perform fail('الحساب غير موجود'); end if;
+end $$;
+
+-- Admin records a top-up after receiving the money (cash, Zain Cash, Qi Card).
+create or replace function top_up_wallet(p_courier uuid, p_amount int, p_method text, p_reference text default '')
+returns int language plpgsql security definer set search_path = public as $$
+declare admin_id uuid := require_role('admin'); s settings%rowtype; bal int;
+begin
+  select * into s from settings where id = 1;
+  if p_amount is null or p_amount < s.min_top_up then
+    perform fail('أقل مبلغ للشحن هو ' || s.min_top_up || ' دينار');
+  end if;
+  if p_method not in ('cash', 'zain_cash', 'qi_card') then perform fail('طريقة الدفع غير صحيحة'); end if;
+  update couriers set balance = balance + p_amount where id = p_courier returning balance into bal;
+  if not found then perform fail('المندوب غير موجود'); end if;
+  insert into wallet_transactions (courier_id, type, amount, balance_after, method, reference, created_by)
+  values (p_courier, 'topup', p_amount, bal, p_method, left(coalesce(p_reference, ''), 100), admin_id);
+  return bal;
+end $$;
+
+-- Manual correction (positive or negative) with a reason.
+create or replace function adjust_wallet(p_courier uuid, p_amount int, p_note text)
+returns int language plpgsql security definer set search_path = public as $$
+declare admin_id uuid := require_role('admin'); s settings%rowtype; bal int;
+begin
+  select * into s from settings where id = 1;
+  if coalesce(p_amount, 0) = 0 then perform fail('المبلغ لا يمكن أن يكون صفراً'); end if;
+  if coalesce(trim(p_note), '') = '' then perform fail('اكتب السبب'); end if;
+  update couriers set balance = balance + p_amount where id = p_courier returning balance into bal;
+  if not found then perform fail('المندوب غير موجود'); end if;
+  insert into wallet_transactions (courier_id, type, amount, balance_after, note, created_by)
+  values (p_courier, 'adjustment', p_amount, bal, left(trim(p_note), 300), admin_id);
+  if bal < s.commission_per_order then update couriers set online = false where id = p_courier; end if;
+  return bal;
+end $$;
+
+create or replace function update_settings(p jsonb) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  perform require_role('admin');
+  update settings set
+    commission_per_order = coalesce((p->>'commission_per_order')::int, commission_per_order),
+    min_top_up = coalesce((p->>'min_top_up')::int, min_top_up),
+    offer_timeout_sec = coalesce((p->>'offer_timeout_sec')::int, offer_timeout_sec),
+    min_daily_online_hours = coalesce((p->>'min_daily_online_hours')::int, min_daily_online_hours),
+    warnings_before_fine = coalesce((p->>'warnings_before_fine')::int, warnings_before_fine),
+    fine_amount = coalesce((p->>'fine_amount')::int, fine_amount),
+    fee_bands = coalesce(p->'fee_bands', fee_bands)
+  where id = 1;
+  if exists (select 1 from settings where commission_per_order < 0 or min_top_up < 0 or offer_timeout_sec < 3
+             or min_daily_online_hours < 0 or warnings_before_fine < 1 or fine_amount < 0) then
+    perform fail('قيمة غير صحيحة في الإعدادات');
+  end if;
+end $$;
+
+-- Makes the account with this phone number an admin. Run it yourself in the
+-- SQL editor after signing up once in the admin app:
+--   select make_admin('+9647XXXXXXXXX');
+create or replace function make_admin(p_phone text) returns text
+language plpgsql security definer set search_path = public, auth as $$
+declare uid uuid;
+begin
+  select id into uid from auth.users
+  where normalize_phone(phone) = normalize_phone(p_phone) or phone = p_phone limit 1;
+  if uid is null then return 'لا يوجد حساب بهذا الرقم. سجّل أولاً من لوحة الإدارة.'; end if;
+  insert into profiles (id, role) values (uid, 'admin') on conflict (id) do update set role = 'admin';
+  return 'تم: هذا الرقم أصبح مديراً';
+end $$;
+revoke execute on function make_admin(text) from public, anon, authenticated;
+
+-- =====================================================================
+-- Row level security: read-only access for the right people.
+-- =====================================================================
+alter table settings enable row level security;
+alter table profiles enable row level security;
+alter table merchants enable row level security;
+alter table couriers enable row level security;
+alter table zones enable row level security;
+alter table orders enable row level security;
+alter table offers enable row level security;
+alter table wallet_transactions enable row level security;
+alter table activity_days enable row level security;
+
+drop policy if exists read_settings on settings;
+create policy read_settings on settings for select to authenticated using (true);
+
+drop policy if exists read_profiles on profiles;
+create policy read_profiles on profiles for select to authenticated using (id = auth.uid() or is_admin());
+
+-- Couriers see merchants as points on their map.
+drop policy if exists read_merchants on merchants;
+create policy read_merchants on merchants for select to authenticated
+  using (id = auth.uid() or is_admin() or my_role() = 'courier');
+
+drop policy if exists read_couriers on couriers;
+create policy read_couriers on couriers for select to authenticated using (id = auth.uid() or is_admin());
+
+drop policy if exists read_zones on zones;
+create policy read_zones on zones for select to authenticated using (true);
+drop policy if exists admin_zones on zones;
+create policy admin_zones on zones for all to authenticated using (is_admin()) with check (is_admin());
+
+drop policy if exists read_orders on orders;
+create policy read_orders on orders for select to authenticated
+  using (merchant_id = auth.uid() or courier_id = auth.uid() or is_admin());
+
+drop policy if exists read_offers on offers;
+create policy read_offers on offers for select to authenticated using (courier_id = auth.uid() or is_admin());
+
+drop policy if exists read_wallet on wallet_transactions;
+create policy read_wallet on wallet_transactions for select to authenticated using (courier_id = auth.uid() or is_admin());
+
+drop policy if exists read_activity on activity_days;
+create policy read_activity on activity_days for select to authenticated using (courier_id = auth.uid() or is_admin());
+
+-- Internal functions are not callable from the apps.
+revoke execute on function run_dispatch_round(uuid) from public, anon, authenticated;
+revoke execute on function dispatch_tick() from public, anon, authenticated;
+revoke execute on function daily_activity_review(date) from public, anon, authenticated;

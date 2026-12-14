@@ -1,6 +1,4 @@
 import 'package:al_bab_core/al_bab_core.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// Today's numbers and a live map of online couriers and merchants.
@@ -9,46 +7,96 @@ class DashboardScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final db = AlBabApi.instance.db;
+    final api = AlBabApi.instance;
     final now = DateTime.now();
     final startOfDay = DateTime(now.year, now.month, now.day);
-    return Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.all(16),
-          child: StreamBuilder(
-            stream: db
-                .collection('orders')
-                .where('createdAt', isGreaterThanOrEqualTo: Timestamp.fromDate(startOfDay))
-                .snapshots(),
-            builder: (context, snap) {
-              final orders = snap.data?.docs.map(DeliveryOrder.fromDoc).toList() ?? const [];
-              int count(OrderStatus s) => orders.where((o) => o.status == s).length;
-              final delivered = count(OrderStatus.delivered);
-              return Wrap(
-                spacing: 12,
-                runSpacing: 12,
-                children: [
-                  _Stat('طلبات اليوم', '${orders.length}'),
-                  _Stat('قيد التنفيذ', '${orders.where((o) => o.isOpen).length}'),
-                  _Stat('تم التوصيل', '$delivered'),
-                  _Stat('مرفوضة / مرتجعة', '${count(OrderStatus.refused) + count(OrderStatus.returned)}'),
-                  _Stat('بلا مندوب', '${count(OrderStatus.no_courier)}'),
-                  StreamBuilder(
-                    stream: db.collection('couriers').where('online', isEqualTo: true).snapshots(),
-                    builder: (context, c) => _Stat('مناديب متصلون', '${c.data?.size ?? 0}'),
-                  ),
-                  StreamBuilder(
-                    stream: db.collection('couriers').where('status', isEqualTo: 'pending').snapshots(),
-                    builder: (context, c) => _Stat('مناديب بانتظار الموافقة', '${c.data?.size ?? 0}'),
-                  ),
-                ],
-              );
-            },
-          ),
-        ),
-        const Expanded(child: _LiveMap()),
-      ],
+    return StreamBuilder<List<Courier>>(
+      stream: api.couriers(),
+      builder: (context, cSnap) {
+        final couriers = cSnap.data ?? const <Courier>[];
+        return Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: StreamBuilder<List<DeliveryOrder>>(
+                stream: api.allOrders(limit: 500),
+                builder: (context, snap) {
+                  final orders = (snap.data ?? const <DeliveryOrder>[])
+                      .where(
+                        (o) =>
+                            o.createdAt != null &&
+                            o.createdAt!.isAfter(startOfDay),
+                      )
+                      .toList();
+                  int count(OrderStatus s) =>
+                      orders.where((o) => o.status == s).length;
+                  return Wrap(
+                    spacing: 12,
+                    runSpacing: 12,
+                    children: [
+                      _Stat('طلبات اليوم', '${orders.length}'),
+                      _Stat(
+                        'قيد التنفيذ',
+                        '${orders.where((o) => o.isOpen).length}',
+                      ),
+                      _Stat('تم التوصيل', '${count(OrderStatus.delivered)}'),
+                      _Stat(
+                        'مرفوضة / مرتجعة',
+                        '${count(OrderStatus.refused) + count(OrderStatus.returned)}',
+                      ),
+                      _Stat('بلا مندوب', '${count(OrderStatus.no_courier)}'),
+                      _Stat(
+                        'مناديب متصلون',
+                        '${couriers.where((c) => c.online).length}',
+                      ),
+                      _Stat(
+                        'بانتظار الموافقة',
+                        '${couriers.where((c) => c.status == AccountStatus.pending).length}',
+                      ),
+                    ],
+                  );
+                },
+              ),
+            ),
+            Expanded(
+              child: StreamBuilder<List<Merchant>>(
+                stream: api.merchants(),
+                builder: (context, mSnap) {
+                  final merchants = (mSnap.data ?? const <Merchant>[]).where(
+                    (m) =>
+                        m.status == AccountStatus.active && m.location != null,
+                  );
+                  final online = couriers.where(
+                    (c) => c.online && c.location != null,
+                  );
+                  return AlBabMap(
+                    center: baghdadCenter,
+                    zoom: 12,
+                    pins: [
+                      for (final m in merchants)
+                        MapPin(
+                          m.location!,
+                          color: Colors.orange.shade800,
+                          icon: Icons.storefront,
+                          label: m.name,
+                        ),
+                      for (final c in online)
+                        MapPin(
+                          c.location!,
+                          color: c.activeOrderId == null
+                              ? Colors.green.shade700
+                              : Colors.blue,
+                          icon: Icons.delivery_dining,
+                          label: c.name,
+                        ),
+                    ],
+                  );
+                },
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 }
@@ -60,10 +108,10 @@ class _Stat extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return SizedBox(
-      width: 170,
+      width: 160,
       child: Card(
         child: Padding(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.all(12),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -72,49 +120,6 @@ class _Stat extends StatelessWidget {
             ],
           ),
         ),
-      ),
-    );
-  }
-}
-
-class _LiveMap extends StatelessWidget {
-  const _LiveMap();
-
-  @override
-  Widget build(BuildContext context) {
-    final db = AlBabApi.instance.db;
-    return StreamBuilder(
-      stream: db.collection('merchants').where('status', isEqualTo: 'active').snapshots(),
-      builder: (context, m) => StreamBuilder(
-        stream: db.collection('couriers').where('online', isEqualTo: true).snapshots(),
-        builder: (context, c) {
-          final merchants = m.data?.docs.map(Merchant.fromDoc).where((x) => x.location != null) ?? const [];
-          final couriers = c.data?.docs.map(Courier.fromDoc).where((x) => x.location != null) ?? const [];
-          return GoogleMap(
-            initialCameraPosition: CameraPosition(target: toLatLng(baghdadCenter), zoom: 12),
-            markers: {
-              for (final x in merchants)
-                Marker(
-                  markerId: MarkerId('m_${x.id}'),
-                  position: toLatLng(x.location!),
-                  infoWindow: InfoWindow(title: x.name, snippet: x.categoryLabel),
-                  icon: BitmapDescriptor.defaultMarkerWithHue(BitmapDescriptor.hueOrange),
-                ),
-              for (final x in couriers)
-                Marker(
-                  markerId: MarkerId('c_${x.id}'),
-                  position: toLatLng(x.location!),
-                  infoWindow: InfoWindow(
-                    title: x.name,
-                    snippet: x.activeOrderId == null ? 'متاح' : 'في طلب',
-                  ),
-                  icon: BitmapDescriptor.defaultMarkerWithHue(
-                    x.activeOrderId == null ? BitmapDescriptor.hueGreen : BitmapDescriptor.hueAzure,
-                  ),
-                ),
-            },
-          );
-        },
       ),
     );
   }

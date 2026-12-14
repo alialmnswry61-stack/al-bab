@@ -20,7 +20,8 @@ class _OfferCardState extends State<OfferCard> {
   late int _left;
   bool _hidden = false;
 
-  int get _remaining => widget.offer.expiresAt.difference(DateTime.now()).inSeconds.clamp(0, 99);
+  int get _remaining =>
+      widget.offer.expiresAt.difference(DateTime.now()).inSeconds.clamp(0, 99);
 
   @override
   void initState() {
@@ -49,10 +50,15 @@ class _OfferCardState extends State<OfferCard> {
     setState(() => _hidden = true);
     final api = AlBabApi.instance;
     if (accept) {
-      await runWithFeedback(context, () => api.call('acceptOffer', {'orderId': widget.offer.orderId}),
-          success: 'تم قبول الطلب، توجه إلى المحل');
+      await runWithFeedback(
+        context,
+        () => api.rpc('accept_offer', {'p_order': widget.offer.orderId}),
+        success: 'تم قبول الطلب، توجه إلى المحل',
+      );
     } else {
-      await api.call('rejectOffer', {'orderId': widget.offer.orderId}).catchError((_) => <String, dynamic>{});
+      await api
+          .rpc('reject_offer', {'p_order': widget.offer.orderId})
+          .catchError((_) => null);
     }
   }
 
@@ -75,14 +81,22 @@ class _OfferCardState extends State<OfferCard> {
           children: [
             Row(
               children: [
-                Expanded(child: Text('طلب جديد من ${o.merchantName}', style: theme.textTheme.titleLarge)),
+                Expanded(
+                  child: Text(
+                    'طلب جديد من ${o.merchantName}',
+                    style: theme.textTheme.titleLarge,
+                  ),
+                ),
                 SizedBox(
                   width: 48,
                   height: 48,
                   child: Stack(
                     alignment: Alignment.center,
                     children: [
-                      CircularProgressIndicator(value: _left / 10, strokeWidth: 5),
+                      CircularProgressIndicator(
+                        value: _left / 10,
+                        strokeWidth: 5,
+                      ),
                       Text('$_left', style: theme.textTheme.titleLarge),
                     ],
                   ),
@@ -100,7 +114,9 @@ class _OfferCardState extends State<OfferCard> {
                 Expanded(
                   child: FilledButton(
                     onPressed: () => _answer(true),
-                    style: FilledButton.styleFrom(backgroundColor: Colors.green.shade700),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: Colors.green.shade700,
+                    ),
                     child: const Text('قبول'),
                   ),
                 ),
@@ -108,7 +124,9 @@ class _OfferCardState extends State<OfferCard> {
                 Expanded(
                   child: OutlinedButton(
                     onPressed: () => _answer(false),
-                    style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(52)),
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size.fromHeight(52),
+                    ),
                     child: const Text('رفض'),
                   ),
                 ),
@@ -121,7 +139,12 @@ class _OfferCardState extends State<OfferCard> {
   }
 
   Widget _row(String label, String value) => Padding(
-        padding: const EdgeInsets.symmetric(vertical: 2),
-        child: Row(children: [Expanded(child: Text(label)), Text(value, style: const TextStyle(fontWeight: FontWeight.bold))]),
-      );
+    padding: const EdgeInsets.symmetric(vertical: 2),
+    child: Row(
+      children: [
+        Expanded(child: Text(label)),
+        Text(value, style: const TextStyle(fontWeight: FontWeight.bold)),
+      ],
+    ),
+  );
 }

@@ -1,8 +1,6 @@
 import 'dart:async';
 
 import 'package:al_bab_core/al_bab_core.dart';
-import 'package:firebase_auth/firebase_auth.dart';
-import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'active_order_screen.dart';
@@ -30,7 +28,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    registerForPush();
     if (widget.courier.online) _startHeartbeat();
     _beat(online: widget.courier.online, quiet: true);
   }
@@ -51,12 +48,17 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && widget.courier.online) _beat(online: true, quiet: true);
+    if (state == AppLifecycleState.resumed && widget.courier.online) {
+      _beat(online: true, quiet: true);
+    }
   }
 
   void _startHeartbeat() {
     _heartbeat?.cancel();
-    _heartbeat = Timer.periodic(const Duration(seconds: 60), (_) => _beat(online: true, quiet: true));
+    _heartbeat = Timer.periodic(
+      const Duration(seconds: 60),
+      (_) => _beat(online: true, quiet: true),
+    );
   }
 
   void _stopHeartbeat() {
@@ -68,15 +70,23 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     try {
       final pos = await currentPosition();
       if (pos != null) _me = pos;
-      final res = await _api.call('courierHeartbeat', {'online': online, 'location': pos?.toMap()});
-      if (!mounted) return;
+      final res = await _api.rpc<Map<String, dynamic>>('courier_heartbeat', {
+        'p_online': online,
+        'p_lat': pos?.lat,
+        'p_lng': pos?.lng,
+      });
+      if (!mounted || res == null) return;
       setState(() {
-        _todaySeconds = (res['todaySeconds'] as num?)?.toInt() ?? _todaySeconds;
-        _requiredSeconds = (res['requiredSeconds'] as num?)?.toInt() ?? _requiredSeconds;
+        _todaySeconds =
+            (res['today_seconds'] as num?)?.toInt() ?? _todaySeconds;
+        _requiredSeconds =
+            (res['required_seconds'] as num?)?.toInt() ?? _requiredSeconds;
       });
     } catch (e) {
       if (!quiet && mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(e.toString())));
       }
     }
   }
@@ -94,8 +104,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     return StreamBuilder<AppSettings>(
       stream: _api.settings(),
       builder: (context, settingsSnap) {
-        final settings = settingsSnap.data ?? AppSettings.fromMap(null);
-        final locked = c.balance < settings.commissionPerOrder && c.activeOrderId == null;
+        final settings = settingsSnap.data ?? AppSettings.fromRow(null);
+        final locked =
+            c.balance < settings.commissionPerOrder && c.activeOrderId == null;
         if (locked) return LockedScreen(courier: c, settings: settings);
 
         return Scaffold(
@@ -105,7 +116,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               TextButton.icon(
                 onPressed: () => Navigator.push(
                   context,
-                  MaterialPageRoute(builder: (_) => WalletScreen(courier: c, settings: settings)),
+                  MaterialPageRoute(
+                    builder: (_) =>
+                        WalletScreen(courier: c, settings: settings),
+                  ),
                 ),
                 icon: const Icon(Icons.account_balance_wallet),
                 label: Text(formatIqd(c.balance)),
@@ -113,13 +127,21 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               PopupMenuButton<String>(
                 onSelected: (v) {
                   if (v == 'history') {
-                    Navigator.push(context, MaterialPageRoute(builder: (_) => HistoryScreen(courierId: c.id)));
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => HistoryScreen(courierId: c.id),
+                      ),
+                    );
                   } else if (v == 'logout') {
-                    _beat(online: false, quiet: true).whenComplete(FirebaseAuth.instance.signOut);
+                    _beat(online: false, quiet: true).whenComplete(signOut);
                   }
                 },
                 itemBuilder: (_) => const [
-                  PopupMenuItem(value: 'history', child: Text('طلباتي السابقة')),
+                  PopupMenuItem(
+                    value: 'history',
+                    child: Text('طلباتي السابقة'),
+                  ),
                   PopupMenuItem(value: 'logout', child: Text('تسجيل الخروج')),
                 ],
               ),
@@ -150,7 +172,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   child: FilledButton.icon(
                     onPressed: () => Navigator.push(
                       context,
-                      MaterialPageRoute(builder: (_) => ActiveOrderScreen(orderId: c.activeOrderId!)),
+                      MaterialPageRoute(
+                        builder: (_) =>
+                            ActiveOrderScreen(orderId: c.activeOrderId!),
+                      ),
                     ),
                     icon: const Icon(Icons.delivery_dining),
                     label: const Text('الطلب الحالي'),
@@ -160,14 +185,19 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 StreamBuilder<List<Offer>>(
                   stream: _api.pendingOffers(c.id),
                   builder: (context, snap) {
-                    final offers = (snap.data ?? const <Offer>[])
-                        .where((o) => o.expiresAt.isAfter(DateTime.now()))
-                        .toList()
-                      ..sort((a, b) => a.expiresAt.compareTo(b.expiresAt));
+                    final offers =
+                        (snap.data ?? const <Offer>[])
+                            .where((o) => o.expiresAt.isAfter(DateTime.now()))
+                            .toList()
+                          ..sort((a, b) => a.expiresAt.compareTo(b.expiresAt));
                     if (offers.isEmpty) return const SizedBox.shrink();
                     return Align(
                       alignment: Alignment.bottomCenter,
-                      child: OfferCard(key: ValueKey(offers.first.id), offer: offers.first, me: _me),
+                      child: OfferCard(
+                        key: ValueKey(offers.first.id),
+                        offer: offers.first,
+                        me: _me,
+                      ),
                     );
                   },
                 ),
@@ -195,7 +225,9 @@ class _StatusCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final progress = requiredSeconds == 0 ? 1.0 : (todaySeconds / requiredSeconds).clamp(0.0, 1.0);
+    final progress = requiredSeconds == 0
+        ? 1.0
+        : (todaySeconds / requiredSeconds).clamp(0.0, 1.0);
     return Card(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
@@ -206,10 +238,14 @@ class _StatusCard extends StatelessWidget {
               contentPadding: EdgeInsets.zero,
               value: online,
               onChanged: busy ? null : onToggle,
-              title: Text(online ? 'متصل، تستقبل الطلبات' : 'غير متصل',
-                  style: const TextStyle(fontWeight: FontWeight.bold)),
+              title: Text(
+                online ? 'متصل، تستقبل الطلبات' : 'غير متصل',
+                style: const TextStyle(fontWeight: FontWeight.bold),
+              ),
             ),
-            Text('ساعات اليوم: ${formatHours(todaySeconds)} من ${requiredSeconds ~/ 3600} ساعات'),
+            Text(
+              'ساعات اليوم: ${formatHours(todaySeconds)} من ${requiredSeconds ~/ 3600} ساعات',
+            ),
             const SizedBox(height: 4),
             LinearProgressIndicator(value: progress),
             if (weeklyWarnings > 0)
@@ -227,31 +263,38 @@ class _StatusCard extends StatelessWidget {
   }
 }
 
-/// Merchants shown as points on the map.
+/// Merchants shown as points on the map, plus the courier's own position.
 class _MerchantsMap extends StatelessWidget {
   const _MerchantsMap({this.me});
   final LatLngPoint? me;
 
   @override
   Widget build(BuildContext context) {
-    return StreamBuilder(
-      stream: AlBabApi.instance.db.collection('merchants').where('status', isEqualTo: 'active').snapshots(),
+    return StreamBuilder<List<Merchant>>(
+      stream: AlBabApi.instance.merchants(),
       builder: (context, snap) {
-        final merchants = snap.data?.docs.map(Merchant.fromDoc).where((m) => m.location != null) ?? const [];
-        return GoogleMap(
-          initialCameraPosition: CameraPosition(target: toLatLng(me ?? baghdadCenter), zoom: 13),
-          myLocationEnabled: true,
-          myLocationButtonEnabled: true,
-          padding: const EdgeInsets.only(top: 160, bottom: 80),
-          markers: {
+        final merchants = (snap.data ?? const <Merchant>[]).where(
+          (m) => m.status == AccountStatus.active && m.location != null,
+        );
+        return AlBabMap(
+          key: ValueKey(me == null),
+          center: me ?? baghdadCenter,
+          pins: [
             for (final m in merchants)
-              Marker(
-                markerId: MarkerId(m.id),
-                position: toLatLng(m.location!),
-                infoWindow: InfoWindow(title: m.name, snippet: m.categoryLabel),
-                icon: BitmapDescriptor.defaultMarkerWithHue(BitmapDescriptor.hueOrange),
+              MapPin(
+                m.location!,
+                color: Colors.orange.shade800,
+                icon: Icons.storefront,
+                label: m.name,
               ),
-          },
+            if (me != null)
+              MapPin(
+                me!,
+                color: Colors.blue,
+                icon: Icons.delivery_dining,
+                label: 'أنا',
+              ),
+          ],
         );
       },
     );
@@ -260,7 +303,11 @@ class _MerchantsMap extends StatelessWidget {
 
 /// Shown when the balance cannot cover one order's commission.
 class LockedScreen extends StatelessWidget {
-  const LockedScreen({super.key, required this.courier, required this.settings});
+  const LockedScreen({
+    super.key,
+    required this.courier,
+    required this.settings,
+  });
   final Courier courier;
   final AppSettings settings;
 
@@ -269,23 +316,35 @@ class LockedScreen extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(
         title: const Text('علباب'),
-        actions: [IconButton(onPressed: FirebaseAuth.instance.signOut, icon: const Icon(Icons.logout))],
+        actions: [
+          IconButton(onPressed: signOut, icon: const Icon(Icons.logout)),
+        ],
       ),
       body: ListView(
         padding: const EdgeInsets.all(24),
         children: [
           const Icon(Icons.lock, size: 72),
           const SizedBox(height: 12),
-          Text('رصيدك نفد', textAlign: TextAlign.center, style: Theme.of(context).textTheme.headlineSmall),
+          Text(
+            'رصيدك نفد',
+            textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.headlineSmall,
+          ),
           const SizedBox(height: 8),
-          Text('رصيدك الحالي ${formatIqd(courier.balance)}', textAlign: TextAlign.center),
+          Text(
+            'رصيدك الحالي ${formatIqd(courier.balance)}',
+            textAlign: TextAlign.center,
+          ),
           const SizedBox(height: 16),
           TopUpInstructions(settings: settings),
           const SizedBox(height: 16),
           OutlinedButton(
             onPressed: () => Navigator.push(
               context,
-              MaterialPageRoute(builder: (_) => WalletScreen(courier: courier, settings: settings)),
+              MaterialPageRoute(
+                builder: (_) =>
+                    WalletScreen(courier: courier, settings: settings),
+              ),
             ),
             child: const Text('سجل المحفظة'),
           ),

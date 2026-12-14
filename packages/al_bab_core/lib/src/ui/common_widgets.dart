@@ -5,7 +5,11 @@ import '../uploads.dart';
 
 /// Runs [action], shows a spinner dialog meanwhile and the server's Arabic
 /// error message if it fails. Returns true on success.
-Future<bool> runWithFeedback(BuildContext context, Future<void> Function() action, {String? success}) async {
+Future<bool> runWithFeedback(
+  BuildContext context,
+  Future<void> Function() action, {
+  String? success,
+}) async {
   final messenger = ScaffoldMessenger.of(context);
   showDialog<void>(
     context: context,
@@ -15,12 +19,16 @@ Future<bool> runWithFeedback(BuildContext context, Future<void> Function() actio
   try {
     await action();
     if (context.mounted) Navigator.of(context, rootNavigator: true).pop();
-    if (success != null) messenger.showSnackBar(SnackBar(content: Text(success)));
+    if (success != null) {
+      messenger.showSnackBar(SnackBar(content: Text(success)));
+    }
     return true;
   } catch (e) {
     if (context.mounted) Navigator.of(context, rootNavigator: true).pop();
     final msg = e is AlBabException ? e.message : 'حدث خطأ، حاول مرة أخرى';
-    messenger.showSnackBar(SnackBar(content: Text(msg), backgroundColor: Colors.red.shade700));
+    messenger.showSnackBar(
+      SnackBar(content: Text(msg), backgroundColor: Colors.red.shade700),
+    );
     return false;
   }
 }
@@ -33,15 +41,27 @@ class StorageImage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (path == null) return SizedBox(height: height, child: const Center(child: Text('لا توجد صورة')));
+    if (path == null) {
+      return SizedBox(
+        height: height,
+        child: const Center(child: Text('لا توجد صورة')),
+      );
+    }
     return FutureBuilder<String>(
-      future: downloadUrl(path!),
+      future: photoUrl(path!),
       builder: (context, snap) {
-        if (!snap.hasData) return SizedBox(height: height, child: const Center(child: CircularProgressIndicator()));
+        if (!snap.hasData) {
+          return SizedBox(
+            height: height,
+            child: const Center(child: CircularProgressIndicator()),
+          );
+        }
         return GestureDetector(
           onTap: () => showDialog<void>(
             context: context,
-            builder: (_) => Dialog(child: InteractiveViewer(child: Image.network(snap.data!))),
+            builder: (_) => Dialog(
+              child: InteractiveViewer(child: Image.network(snap.data!)),
+            ),
           ),
           child: Image.network(snap.data!, height: height, fit: BoxFit.cover),
         );
@@ -52,7 +72,12 @@ class StorageImage extends StatelessWidget {
 
 /// Full-screen message for accounts waiting for admin approval or suspended.
 class AccountStatusScreen extends StatelessWidget {
-  const AccountStatusScreen({super.key, required this.title, required this.message, this.onSignOut});
+  const AccountStatusScreen({
+    super.key,
+    required this.title,
+    required this.message,
+    this.onSignOut,
+  });
   final String title, message;
   final VoidCallback? onSignOut;
 
@@ -67,11 +92,19 @@ class AccountStatusScreen extends StatelessWidget {
             children: [
               const Icon(Icons.hourglass_top, size: 72),
               const SizedBox(height: 16),
-              Text(title, style: Theme.of(context).textTheme.headlineSmall, textAlign: TextAlign.center),
+              Text(
+                title,
+                style: Theme.of(context).textTheme.headlineSmall,
+                textAlign: TextAlign.center,
+              ),
               const SizedBox(height: 8),
               Text(message, textAlign: TextAlign.center),
               const SizedBox(height: 24),
-              if (onSignOut != null) TextButton(onPressed: onSignOut, child: const Text('تسجيل الخروج')),
+              if (onSignOut != null)
+                TextButton(
+                  onPressed: onSignOut,
+                  child: const Text('تسجيل الخروج'),
+                ),
             ],
           ),
         ),

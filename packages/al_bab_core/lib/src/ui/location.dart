@@ -1,5 +1,6 @@
+import 'package:flutter_map/flutter_map.dart';
 import 'package:geolocator/geolocator.dart';
-import 'package:google_maps_flutter/google_maps_flutter.dart';
+import 'package:latlong2/latlong.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -10,27 +11,118 @@ const baghdadCenter = LatLngPoint(33.3152, 44.3661);
 
 /// Current GPS position, asking for permission if needed. Null if denied.
 Future<LatLngPoint?> currentPosition() async {
-  if (!await Geolocator.isLocationServiceEnabled()) return null;
-  var perm = await Geolocator.checkPermission();
-  if (perm == LocationPermission.denied) perm = await Geolocator.requestPermission();
-  if (perm == LocationPermission.denied || perm == LocationPermission.deniedForever) return null;
-  final p = await Geolocator.getCurrentPosition();
-  return LatLngPoint(p.latitude, p.longitude);
+  try {
+    if (!await Geolocator.isLocationServiceEnabled()) return null;
+    var perm = await Geolocator.checkPermission();
+    if (perm == LocationPermission.denied) {
+      perm = await Geolocator.requestPermission();
+    }
+    if (perm == LocationPermission.denied ||
+        perm == LocationPermission.deniedForever) {
+      return null;
+    }
+    final p = await Geolocator.getCurrentPosition();
+    return LatLngPoint(p.latitude, p.longitude);
+  } catch (_) {
+    return null;
+  }
 }
 
 LatLng toLatLng(LatLngPoint p) => LatLng(p.lat, p.lng);
 
-/// Opens Google Maps directions to [p].
+/// Opens Google Maps (app or site) with directions to [p].
 Future<void> openDirections(LatLngPoint p) => launchUrl(
-      Uri.parse('https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}'),
-      mode: LaunchMode.externalApplication,
-    );
+  Uri.parse(
+    'https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}',
+  ),
+  mode: LaunchMode.externalApplication,
+);
 
 Future<void> callPhone(String phone) => launchUrl(Uri.parse('tel:$phone'));
 
+/// A pin on [AlBabMap].
+class MapPin {
+  const MapPin(
+    this.point, {
+    this.color = Colors.red,
+    this.icon = Icons.location_pin,
+    this.label,
+  });
+  final LatLngPoint point;
+  final Color color;
+  final IconData icon;
+  final String? label;
+}
+
+/// OpenStreetMap map (free, no key needed) with pins.
+class AlBabMap extends StatelessWidget {
+  const AlBabMap({
+    super.key,
+    required this.center,
+    this.pins = const [],
+    this.zoom = 13,
+    this.controller,
+  });
+  final LatLngPoint center;
+  final List<MapPin> pins;
+  final double zoom;
+  final MapController? controller;
+
+  @override
+  Widget build(BuildContext context) {
+    return FlutterMap(
+      mapController: controller,
+      options: MapOptions(initialCenter: toLatLng(center), initialZoom: zoom),
+      children: [
+        TileLayer(
+          urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+          userAgentPackageName: 'iq.albab.app',
+        ),
+        MarkerLayer(
+          markers: [
+            for (final p in pins)
+              Marker(
+                point: toLatLng(p.point),
+                width: 120,
+                height: 64,
+                alignment: Alignment.topCenter,
+                child: Tooltip(
+                  message: p.label ?? '',
+                  triggerMode: TooltipTriggerMode.tap,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (p.label != null)
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 4),
+                          color: Colors.white.withValues(alpha: 0.85),
+                          child: Text(
+                            p.label!,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 11),
+                          ),
+                        ),
+                      Icon(p.icon, color: p.color, size: 32),
+                    ],
+                  ),
+                ),
+              ),
+          ],
+        ),
+        SimpleAttributionLayer(builder: (_) => const Text('© OpenStreetMap')),
+      ],
+    );
+  }
+}
+
 /// Full-screen map; the user moves the map under a fixed pin and confirms.
 class LocationPickerScreen extends StatefulWidget {
-  const LocationPickerScreen({super.key, this.initial, this.title = 'حدد الموقع على الخريطة'});
+  const LocationPickerScreen({
+    super.key,
+    this.initial,
+    this.title = 'حدد الموقع على الخريطة',
+  });
   final LatLngPoint? initial;
   final String title;
 
@@ -39,17 +131,14 @@ class LocationPickerScreen extends StatefulWidget {
 }
 
 class _LocationPickerScreenState extends State<LocationPickerScreen> {
-  late LatLngPoint _center = widget.initial ?? baghdadCenter;
-  GoogleMapController? _map;
+  final _map = MapController();
 
   @override
   void initState() {
     super.initState();
     if (widget.initial == null) {
       currentPosition().then((p) {
-        if (p == null || !mounted) return;
-        setState(() => _center = p);
-        _map?.moveCamera(CameraUpdate.newLatLng(toLatLng(p)));
+        if (p != null && mounted) _map.move(toLatLng(p), 16);
       });
     }
   }
@@ -61,22 +150,26 @@ class _LocationPickerScreenState extends State<LocationPickerScreen> {
       body: Stack(
         alignment: Alignment.center,
         children: [
-          GoogleMap(
-            initialCameraPosition: CameraPosition(target: toLatLng(_center), zoom: 15),
-            myLocationEnabled: true,
-            onMapCreated: (c) => _map = c,
-            onCameraMove: (pos) => _center = LatLngPoint(pos.target.latitude, pos.target.longitude),
+          AlBabMap(
+            center: widget.initial ?? baghdadCenter,
+            zoom: 15,
+            controller: _map,
           ),
-          const Padding(
-            padding: EdgeInsets.only(bottom: 36),
-            child: Icon(Icons.location_pin, size: 48, color: Colors.red),
+          const IgnorePointer(
+            child: Padding(
+              padding: EdgeInsets.only(bottom: 40),
+              child: Icon(Icons.location_pin, size: 48, color: Colors.red),
+            ),
           ),
           Positioned(
             left: 16,
             right: 16,
             bottom: 24,
             child: FilledButton(
-              onPressed: () => Navigator.pop(context, _center),
+              onPressed: () {
+                final c = _map.camera.center;
+                Navigator.pop(context, LatLngPoint(c.latitude, c.longitude));
+              },
               child: const Text('تأكيد الموقع'),
             ),
           ),

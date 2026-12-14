@@ -2,7 +2,11 @@ import 'package:al_bab_core/al_bab_core.dart';
 import 'package:material_ui/material_ui.dart';
 
 class WalletScreen extends StatelessWidget {
-  const WalletScreen({super.key, required this.courier, required this.settings});
+  const WalletScreen({
+    super.key,
+    required this.courier,
+    required this.settings,
+  });
   final Courier courier;
   final AppSettings settings;
 
@@ -19,9 +23,14 @@ class WalletScreen extends StatelessWidget {
               child: Column(
                 children: [
                   const Text('رصيدك'),
-                  Text(formatIqd(courier.balance), style: Theme.of(context).textTheme.displaySmall),
-                  Text('يكفي لـ ${courier.balance ~/ settings.commissionPerOrder} طلب '
-                      '(${formatIqd(settings.commissionPerOrder)} لكل طلب)'),
+                  Text(
+                    formatIqd(courier.balance),
+                    style: Theme.of(context).textTheme.displaySmall,
+                  ),
+                  Text(
+                    'يكفي لـ ${courier.balance ~/ settings.commissionPerOrder} طلب '
+                    '(${formatIqd(settings.commissionPerOrder)} لكل طلب)',
+                  ),
                 ],
               ),
             ),
@@ -33,18 +42,34 @@ class WalletScreen extends StatelessWidget {
           StreamBuilder<List<WalletTx>>(
             stream: AlBabApi.instance.walletTransactions(courier.id),
             builder: (context, snap) {
-              if (!snap.hasData) return const Center(child: CircularProgressIndicator());
-              if (snap.data!.isEmpty) return const Padding(padding: EdgeInsets.all(16), child: Text('لا توجد حركات'));
+              if (!snap.hasData) {
+                return const Center(child: CircularProgressIndicator());
+              }
+              if (snap.data!.isEmpty) {
+                return const Padding(
+                  padding: EdgeInsets.all(16),
+                  child: Text('لا توجد حركات'),
+                );
+              }
               return Column(
                 children: [
                   for (final t in snap.data!)
                     ListTile(
                       dense: true,
                       title: Text(walletTypeLabel(t.type)),
-                      subtitle: Text([formatDateTime(t.createdAt), t.note].where((s) => s.isNotEmpty).join(' • ')),
+                      subtitle: Text(
+                        [
+                          formatDateTime(t.createdAt),
+                          t.note,
+                        ].where((s) => s.isNotEmpty).join(' • '),
+                      ),
                       trailing: Text(
                         '${t.amount > 0 ? '+' : ''}${formatIqd(t.amount)}',
-                        style: TextStyle(color: t.amount >= 0 ? Colors.green.shade700 : Colors.red.shade700),
+                        style: TextStyle(
+                          color: t.amount >= 0
+                              ? Colors.green.shade700
+                              : Colors.red.shade700,
+                        ),
                       ),
                     ),
                 ],

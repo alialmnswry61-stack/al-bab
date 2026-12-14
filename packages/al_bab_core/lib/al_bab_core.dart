@@ -2,11 +2,11 @@
 library;
 
 export 'src/api.dart';
+export 'src/config.dart';
 export 'src/format.dart';
 export 'src/models/models.dart';
-export 'src/push.dart';
 export 'src/theme.dart';
-export 'src/ui/phone_login_screen.dart';
 export 'src/ui/common_widgets.dart';
 export 'src/ui/location.dart';
+export 'src/ui/phone_login_screen.dart';
 export 'src/uploads.dart';

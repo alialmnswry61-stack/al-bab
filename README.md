@@ -4,12 +4,14 @@
 
 | المجلد | ما هو |
 |---|---|
-| `apps/merchant` | تطبيق النشاط التجاري (مطعم، بوتيك، قرطاسية...) — أندرويد وآيفون |
-| `apps/courier` | تطبيق المندوب — أندرويد وآيفون |
-| `apps/admin` | لوحة الإدارة — موقع ويب |
+| `apps/merchant` | تطبيق النشاط التجاري (مطعم، بوتيك، قرطاسية...) |
+| `apps/courier` | تطبيق المندوب |
+| `apps/admin` | تطبيق الإدارة (أندرويد، ويعمل كموقع ويب أيضاً) |
 | `packages/al_bab_core` | كود مشترك: النماذج، تسجيل الدخول، الخرائط، الاتصال بالخادم |
-| `functions` | منطق الخادم (Firebase Cloud Functions) |
-| `firestore.rules`, `storage.rules` | صلاحيات قاعدة البيانات والصور |
+| `supabase/schema.sql` | قاعدة البيانات والصلاحيات وكل منطق العمل |
+| `supabase/platform.sql` | الصور، التحديث اللحظي، المؤقتات، ومناطق تجريبية |
+
+الخادم: [Supabase](https://supabase.com) (مجاني للبدء، لا يحتاج بطاقة). الخرائط: OpenStreetMap (مجانية، بدون مفتاح).
 
 ## كيف يعمل
 
@@ -19,60 +21,34 @@
 4. يصل العرض للمناديب المتصلين القريبين (3 كم، ثم 5، ثم 8، ثم 12) مع عداد 10 ثوانٍ. أول من يقبل يأخذ الطلب ويختفي العرض من الباقين.
 5. المندوب يستلم الطلب ويدفع سعره نقداً للمحل، ثم يوصله ويستلم من الزبون سعر الطلب + أجرة التوصيل.
 6. عند التوصيل تُخصم 250 دينار من محفظة المندوب. إذا رفض الزبون لا يُخصم شيء، ويعيد المندوب الطلب للمحل، وصاحب المحل يرجع له المبلغ ويؤكد الاستلام.
-7. عندما لا يكفي الرصيد لطلب واحد يتوقف التطبيق عند المندوب حتى يشحن (أقل شحن 10,000 دينار). في النسخة الأولى يدفع المندوب للإدارة (نقداً أو زين كاش أو كي كارد) والإدارة تضيف الرصيد من اللوحة.
-8. أقل عمل يومي 6 ساعات اتصال. كل يوم أقل من ذلك = إنذار. الإنذارات تُحسب أسبوعياً (من السبت). عند الإنذار الرابع في الأسبوع وما بعده تُخصم غرامة 1,000 دينار من المحفظة.
+7. عندما لا يكفي الرصيد لطلب واحد يتوقف التطبيق عند المندوب حتى يشحن (أقل شحن 10,000 دينار). في النسخة الأولى يدفع المندوب للإدارة (نقداً أو زين كاش أو كي كارد) والإدارة تضيف الرصيد.
+8. أقل عمل يومي 6 ساعات اتصال. كل يوم أقل من ذلك = إنذار. الإنذارات تُحسب أسبوعياً (من السبت). عند الإنذار الرابع في الأسبوع وما بعده تُخصم غرامة 1,000 دينار.
 
-كل هذه الأرقام قابلة للتعديل من صفحة الإعدادات في لوحة الإدارة.
+كل هذه الأرقام قابلة للتعديل من الإعدادات في تطبيق الإدارة.
 
-## التشغيل لأول مرة
+## الإعداد لأول مرة
 
-يحتاج: Flutter 3.50 أو أحدث، Node.js 22، وحساب Firebase.
-
-1. أنشئ مشروعاً في [Firebase Console](https://console.firebase.google.com) وفعّل خطة **Blaze** (الدوال تحتاجها).
-2. فعّل: Authentication ← Phone، و Firestore، و Storage، و Cloud Messaging.
-3. ثبّت الأدوات:
-   ```bash
-   npm install -g firebase-tools
-   dart pub global activate flutterfire_cli
-   firebase login
+1. أنشئ حساباً في [supabase.com](https://supabase.com) ثم New project. اختر المنطقة **Frankfurt (eu-central-1)** واحفظ كلمة مرور قاعدة البيانات.
+2. **SQL Editor** ← New query ← الصق محتوى `supabase/schema.sql` ← Run. ثم نفس الشيء لـ `supabase/platform.sql`.
+3. **Authentication ← Sign In / Providers ← Phone**: فعّله، وأوقف **Confirm phone** (التسجيل برقم الهاتف وكلمة مرور بدون رسائل SMS في النسخة الأولى).
+4. **Project Settings ← API Keys**: انسخ **Project URL** و **Publishable key** وضعهما في `packages/al_bab_core/lib/src/config.dart`.
+5. كل رفع إلى `main` يبني ملفات APK الثلاثة تلقائياً ويضعها في صفحة **Releases**.
+6. سجّل حساباً جديداً في تطبيق الإدارة، ثم في SQL Editor شغّل:
+   ```sql
+   select make_admin('07XXXXXXXXX');
    ```
-4. اربط كل تطبيق بالمشروع (هذا يستبدل ملف `lib/firebase_options.dart`):
-   ```bash
-   cd apps/merchant && flutterfire configure --project=PROJECT_ID
-   cd ../courier   && flutterfire configure --project=PROJECT_ID
-   cd ../admin     && flutterfire configure --project=PROJECT_ID
-   ```
-5. أنشئ مفتاح Google Maps من Google Cloud Console (Maps SDK for Android و iOS و JavaScript) وضعه مكان `GOOGLE_MAPS_API_KEY` في:
-   `apps/merchant/android/app/src/main/AndroidManifest.xml`،
-   `apps/courier/android/app/src/main/AndroidManifest.xml`،
-   `apps/admin/web/index.html`.
-6. انشر الخادم والصلاحيات:
-   ```bash
-   cd functions && npm install && cd ..
-   firebase use PROJECT_ID
-   firebase deploy --only functions,firestore,storage
-   ```
-7. سجّل دخولك مرة واحدة في لوحة الإدارة برقمك، ثم اجعل رقمك مديراً
-   (ملف مفتاح الخدمة من Project settings ← Service accounts):
-   ```bash
-   GOOGLE_APPLICATION_CREDENTIALS=service-account.json node scripts/make-admin.js +9647XXXXXXXXX
-   ```
-8. من لوحة الإدارة أضف **مناطق التوصيل** وراجع **الإعدادات**.
-9. انشر لوحة الإدارة:
-   ```bash
-   cd apps/admin && flutter build web && cd ../.. && firebase deploy --only hosting
-   ```
+   ثم سجّل الخروج والدخول من جديد.
 
 ## الاختبارات
 
 ```bash
-cd functions && npm test                 # قواعد العمل (المحفظة، الأجرة، الإنذارات...)
-cd functions && npm run e2e              # المسار كاملاً على محاكي Firebase (يحتاج firebase-tools و Java)
+supabase/tests/run.sh                    # منطق قاعدة البيانات كاملاً (يحتاج PostgreSQL)
 cd packages/al_bab_core && flutter test  # أرقام الهواتف والأجرة
 ```
 
 ## ملاحظات
 
-- المنطقة الزمنية: بغداد (UTC+3). منطقة الخادم `europe-west1` (غيّرها في `functions/src/region.ts` و `packages/al_bab_core/lib/src/api.dart` قبل أول نشر إن أردت).
-- يحسب التطبيق ساعات العمل فقط وتطبيق المندوب مفتوح ومتصل. إذا أُغلق التطبيق تتوقف الساعات.
-- نص التعهد موجود في `functions/src/accounts.ts` و `apps/courier/lib/screens/register_screen.dart`. يُنصح بمراجعته مع محامٍ.
+- ساعات العمل تُحسب فقط والتطبيق مفتوح والمندوب متصل.
+- لا توجد إشعارات هاتف بعد: العروض تصل فوراً داخل التطبيق ما دام مفتوحاً. الإشعارات مرحلة لاحقة.
+- نص التعهد في `supabase/schema.sql` (الدالة `courier_pledge`) و `apps/courier/lib/screens/register_screen.dart`. يُنصح بمراجعته مع محامٍ.
+- مفتاح التوقيع `apps/signing/test-release.jks` للتجربة فقط. استبدله بمفتاح خاص قبل النشر في Google Play.
