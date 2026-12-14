@@ -51,6 +51,18 @@ class _SettingsFormState extends State<_SettingsForm> {
       _c(widget.settings.warningsBeforeFine),
     ),
     'fine_amount': ('مبلغ الغرامة (دينار)', _c(widget.settings.fineAmount)),
+    'referral_points_per_invite': (
+      'نقاط دعوة صديق (لكل مندوب مدعو يُفعَّل)',
+      _c(widget.settings.referralPointsPerInvite),
+    ),
+    'referral_points_threshold': (
+      'عدد النقاط المطلوب للمكافأة',
+      _c(widget.settings.referralPointsThreshold),
+    ),
+    'referral_reward_amount': (
+      'مبلغ المكافأة في المحفظة (دينار)',
+      _c(widget.settings.referralRewardAmount),
+    ),
   };
   late final _bands = [
     for (final b in widget.settings.feeBands) (_c(b.maxKm), _c(b.fee)),

@@ -31,6 +31,12 @@ class AlBabApi {
     return row?['role'] as String?;
   }
 
+  /// Friends the signed-in courier invited.
+  Future<List<Invite>> myInvites() async {
+    final rows = await rpc<List<dynamic>>('my_invites') ?? const [];
+    return [for (final r in rows) Invite.fromRow(Map<String, dynamic>.from(r))];
+  }
+
   // ---- Live reads (they update by themselves) ----
 
   Stream<AppSettings> settings() => db

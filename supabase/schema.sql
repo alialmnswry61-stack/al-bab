@@ -22,6 +22,11 @@ create table if not exists settings (
   warnings_before_fine int not null default 4,
   fine_amount int not null default 1000
 );
+-- Invite rewards: points per approved invitee; every full threshold of
+-- points turns into wallet balance for the inviter.
+alter table settings add column if not exists referral_points_per_invite int not null default 1;
+alter table settings add column if not exists referral_points_threshold int not null default 5;
+alter table settings add column if not exists referral_reward_amount int not null default 5000;
 insert into settings (id) values (1) on conflict do nothing;
 
 -- ---------- Accounts ----------
@@ -70,6 +75,13 @@ create table if not exists couriers (
   approved_at timestamptz,
   created_at timestamptz not null default now()
 );
+
+-- "Invite a friend": who invited this courier (saved at signup).
+alter table couriers add column if not exists referred_by uuid references couriers (id) on delete set null;
+alter table couriers add column if not exists referrer_name text;
+alter table couriers add column if not exists referrer_phone text;
+alter table couriers add column if not exists referral_points int not null default 0;
+alter table couriers add column if not exists referral_rewarded boolean not null default false; -- inviter already got points for this courier
 
 create table if not exists zones (
   id uuid primary key default gen_random_uuid(),
@@ -154,6 +166,9 @@ create table if not exists wallet_transactions (
   created_by uuid,          -- admin who did it; null = system
   created_at timestamptz not null default now()
 );
+alter table wallet_transactions drop constraint if exists wallet_transactions_type_check;
+alter table wallet_transactions add constraint wallet_transactions_type_check
+  check (type in ('topup', 'commission', 'fine', 'adjustment', 'referral_bonus'));
 create index if not exists wallet_courier_idx on wallet_transactions (courier_id, created_at desc);
 
 create table if not exists activity_days (
@@ -277,12 +292,14 @@ create or replace function courier_pledge() returns text language sql immutable 
   select 'أتعهد بأن صاحب تطبيق علباب غير مسؤول قانونياً وعشائرياً عن أي حادث أتعرض له أثناء العمل، وأتحمل مسؤولية ذلك بالكامل.'::text
 $$;
 
+drop function if exists register_courier(text, text, text, text, text, text, boolean);
 create or replace function register_courier(p_name text, p_national_id_front_path text,
                                             p_national_id_back_path text, p_residence_card_path text,
                                             p_selfie_path text, p_signature_path text,
-                                            p_pledge_accepted boolean)
+                                            p_pledge_accepted boolean,
+                                            p_referrer_phone text default null)
 returns text language plpgsql security definer set search_path = public as $$
-declare uid uuid := auth.uid(); existing text;
+declare uid uuid := auth.uid(); existing text; ref couriers%rowtype;
 begin
   if uid is null then perform fail('يجب تسجيل الدخول'); end if;
   if exists (select 1 from profiles where id = uid and role <> 'courier') then
@@ -297,20 +314,37 @@ begin
           and storage_path_ok(p_signature_path)) then
     perform fail('أكمل كل الصور والتوقيع');
   end if;
+  if coalesce(trim(p_referrer_phone), '') <> '' then
+    select * into ref from couriers where phone = normalize_phone(p_referrer_phone);
+    if ref.id is null then perform fail('رقم صديقك الذي دعاك غير مسجل كمندوب'); end if;
+    if ref.id = uid then perform fail('لا يمكنك دعوة نفسك'); end if;
+  end if;
 
   insert into profiles (id, role) values (uid, 'courier') on conflict (id) do nothing;
   insert into couriers (id, name, phone, national_id_front_path, national_id_back_path,
-                        residence_card_path, selfie_path, signature_path, pledge_text)
+                        residence_card_path, selfie_path, signature_path, pledge_text,
+                        referred_by, referrer_name, referrer_phone)
   values (uid, left(trim(p_name), 80), account_phone(), p_national_id_front_path, p_national_id_back_path,
           p_residence_card_path, p_selfie_path, p_signature_path,
-          'أنا ' || left(trim(p_name), 80) || ' ' || courier_pledge())
+          'أنا ' || left(trim(p_name), 80) || ' ' || courier_pledge(),
+          ref.id, ref.name, ref.phone)
   on conflict (id) do update set name = excluded.name,
     national_id_front_path = excluded.national_id_front_path,
     national_id_back_path = excluded.national_id_back_path,
     residence_card_path = excluded.residence_card_path, selfie_path = excluded.selfie_path,
-    signature_path = excluded.signature_path, pledge_text = excluded.pledge_text, pledge_signed_at = now();
+    signature_path = excluded.signature_path, pledge_text = excluded.pledge_text, pledge_signed_at = now(),
+    referred_by = coalesce(couriers.referred_by, excluded.referred_by),
+    referrer_name = coalesce(couriers.referrer_name, excluded.referrer_name),
+    referrer_phone = coalesce(couriers.referrer_phone, excluded.referrer_phone);
   return 'pending';
 end $$;
+
+-- Friends this courier invited (names and status only).
+create or replace function my_invites() returns table (name text, status text, created_at timestamptz)
+language sql stable security definer set search_path = public as $$
+  select c.name, c.status, c.created_at from couriers c
+  where c.referred_by = auth.uid() order by c.created_at desc
+$$;
 
 -- =====================================================================
 -- Dispatch: offer the order to nearby free couriers, round by round.
@@ -591,6 +625,30 @@ end $$;
 -- =====================================================================
 -- Admin
 -- =====================================================================
+-- First approval of an invited courier: the inviter earns points, and each
+-- full threshold of points becomes wallet balance. Runs once per invitee.
+create or replace function reward_referrer(p_courier uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare s settings%rowtype; ref_id uuid; pts int; bal int; n int;
+begin
+  select * into s from settings where id = 1;
+  update couriers set referral_rewarded = true
+  where id = p_courier and referred_by is not null and not referral_rewarded
+  returning referred_by into ref_id;
+  if ref_id is null then return; end if;
+  update couriers set referral_points = referral_points + greatest(s.referral_points_per_invite, 0)
+  where id = ref_id returning referral_points into pts;
+  if pts is null or s.referral_points_threshold < 1 or pts < s.referral_points_threshold then return; end if;
+  n := pts / s.referral_points_threshold;
+  update couriers set referral_points = referral_points - n * s.referral_points_threshold,
+    balance = balance + n * s.referral_reward_amount
+  where id = ref_id returning balance into bal;
+  if n * s.referral_reward_amount > 0 then
+    insert into wallet_transactions (courier_id, type, amount, balance_after, note)
+    values (ref_id, 'referral_bonus', n * s.referral_reward_amount, bal, 'مكافأة دعوة الأصدقاء');
+  end if;
+end $$;
+
 create or replace function set_account_status(p_kind text, p_id uuid, p_status text, p_note text default '')
 returns void language plpgsql security definer set search_path = public as $$
 begin
@@ -605,6 +663,7 @@ begin
       online = case when p_status = 'active' then online else false end,
       approved_at = case when p_status = 'active' then coalesce(approved_at, now()) else approved_at end
     where id = p_id;
+    if found and p_status = 'active' then perform reward_referrer(p_id); end if;
   else
     perform fail('نوع الحساب غير صحيح');
   end if;
@@ -655,10 +714,14 @@ begin
     min_daily_online_hours = coalesce((p->>'min_daily_online_hours')::int, min_daily_online_hours),
     warnings_before_fine = coalesce((p->>'warnings_before_fine')::int, warnings_before_fine),
     fine_amount = coalesce((p->>'fine_amount')::int, fine_amount),
-    fee_bands = coalesce(p->'fee_bands', fee_bands)
+    fee_bands = coalesce(p->'fee_bands', fee_bands),
+    referral_points_per_invite = coalesce((p->>'referral_points_per_invite')::int, referral_points_per_invite),
+    referral_points_threshold = coalesce((p->>'referral_points_threshold')::int, referral_points_threshold),
+    referral_reward_amount = coalesce((p->>'referral_reward_amount')::int, referral_reward_amount)
   where id = 1;
   if exists (select 1 from settings where commission_per_order < 0 or min_top_up < 0 or offer_timeout_sec < 3
-             or min_daily_online_hours < 0 or warnings_before_fine < 1 or fine_amount < 0) then
+             or min_daily_online_hours < 0 or warnings_before_fine < 1 or fine_amount < 0
+             or referral_points_per_invite < 0 or referral_points_threshold < 1 or referral_reward_amount < 0) then
     perform fail('قيمة غير صحيحة في الإعدادات');
   end if;
 end $$;
@@ -676,6 +739,7 @@ begin
   return 'تم: هذا الرقم أصبح مديراً';
 end $$;
 revoke execute on function make_admin(text) from public, anon, authenticated;
+revoke execute on function reward_referrer(uuid) from public, anon, authenticated;
 
 -- =====================================================================
 -- Row level security: read-only access for the right people.
@@ -735,3 +799,4 @@ revoke execute on function run_dispatch_round(uuid) from public, anon, authentic
 revoke execute on function dispatch_tick() from public, anon, authenticated;
 revoke execute on function daily_activity_review(date) from public, anon, authenticated;
 revoke execute on function make_admin(text) from public, anon, authenticated;
+revoke execute on function reward_referrer(uuid) from public, anon, authenticated;

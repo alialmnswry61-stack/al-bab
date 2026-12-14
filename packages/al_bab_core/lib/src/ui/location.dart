@@ -40,6 +40,12 @@ Future<void> openDirections(LatLngPoint p) => launchUrl(
 
 Future<void> callPhone(String phone) => launchUrl(Uri.parse('tel:$phone'));
 
+/// Opens WhatsApp to share [text] with a contact the user picks.
+Future<bool> shareOnWhatsApp(String text) => launchUrl(
+  Uri.parse('https://wa.me/?text=${Uri.encodeComponent(text)}'),
+  mode: LaunchMode.externalApplication,
+);
+
 /// A pin on [AlBabMap].
 class MapPin {
   const MapPin(

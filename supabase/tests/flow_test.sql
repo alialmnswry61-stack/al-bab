@@ -50,7 +50,16 @@ begin
     perform register_courier('مندوب تجربة', u||'/a', u||'/b', u||'/r', u||'/s', u||'/sig', true);
   end loop;
 end $$;
+-- Invite a friend: C2 re-submits naming C1 (by local phone format) as the inviter.
+select pg_temp.as_user(:C2);
+select pg_temp.expect_error($$select register_courier('x', '00000000-0000-0000-0000-0000000000c2/a', '00000000-0000-0000-0000-0000000000c2/b', '00000000-0000-0000-0000-0000000000c2/r', '00000000-0000-0000-0000-0000000000c2/s', '00000000-0000-0000-0000-0000000000c2/sig', true, '07799999999')$$, 'غير مسجل كمندوب');
+select pg_temp.expect_error($$select register_courier('x', '00000000-0000-0000-0000-0000000000c2/a', '00000000-0000-0000-0000-0000000000c2/b', '00000000-0000-0000-0000-0000000000c2/r', '00000000-0000-0000-0000-0000000000c2/s', '00000000-0000-0000-0000-0000000000c2/sig', true, '07700000004')$$, 'نفسك');
+do $$ declare u text := '00000000-0000-0000-0000-0000000000c2'; begin
+  perform register_courier('مندوب تجربة', u||'/a', u||'/b', u||'/r', u||'/s', u||'/sig', true, '07700000003');
+end $$;
+select pg_temp.check((select referrer_phone from couriers where id = :C2) = '+9647700000003', 'referrer saved');
 select pg_temp.as_user(:C1);
+select pg_temp.check((select count(*) from my_invites()) = 1, 'my_invites lists invited friend');
 select pg_temp.expect_error($$select register_courier('x', 'other/a', 'x/b', 'x/r', 'x/s', 'x/sig', true)$$, 'أكمل');
 select pg_temp.expect_error($$select register_merchant('x', 'restaurant', '', 1, 1)$$, 'نوع حساب آخر');
 
@@ -167,6 +176,30 @@ select pg_temp.check((select count(*) from wallet_transactions) = 0, 'merchant c
 select pg_temp.as_user(:A);
 select pg_temp.check((select count(*) from couriers) = 4, 'admin sees all couriers');
 select pg_temp.expect_error($$select make_admin('07700000002')$$, 'permission denied');
+reset role;
+
+-- Invite rewards: C1 already has 1 point (C2's approval). With a threshold of
+-- 2 points, approving a second invitee (C5) turns them into 5,000 IQD, once.
+select pg_temp.check((select referral_points from couriers where id = :C1) = 1, 'point for approved invitee');
+insert into auth.users (id, phone) values ('00000000-0000-0000-0000-0000000000c5', '9647700000007');
+\set C5 '''00000000-0000-0000-0000-0000000000c5'''
+select pg_temp.as_user(:C5);
+do $$ declare u text := '00000000-0000-0000-0000-0000000000c5'; begin
+  perform register_courier('مندوب مدعو', u||'/a', u||'/b', u||'/r', u||'/s', u||'/sig', true, '07700000003');
+end $$;
+select pg_temp.as_user(:A);
+select update_settings('{"referral_points_threshold": 2, "referral_reward_amount": 5000}');
+select balance as c1_before from couriers where id = :C1 \gset
+select set_account_status('courier', :C5, 'active');
+select pg_temp.check((select balance from couriers where id = :C1) = :c1_before + 5000, 'reward added to wallet');
+select pg_temp.check((select referral_points from couriers where id = :C1) = 0, 'points used up');
+select pg_temp.check(exists (select 1 from wallet_transactions where courier_id = :C1 and type = 'referral_bonus'), 'reward recorded');
+select set_account_status('courier', :C5, 'suspended');
+select set_account_status('courier', :C5, 'active');
+select pg_temp.check((select balance from couriers where id = :C1) = :c1_before + 5000, 'reward given only once');
+set role authenticated;
+select pg_temp.as_user(:C1);
+select pg_temp.expect_error($$select reward_referrer('00000000-0000-0000-0000-0000000000c5')$$, 'permission denied');
 reset role;
 
 \echo 'ALL DATABASE TESTS PASSED'

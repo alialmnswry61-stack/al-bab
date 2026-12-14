@@ -26,6 +26,17 @@ AccountStatus _status(Object? v) => AccountStatus.values.firstWhere(
   orElse: () => AccountStatus.pending,
 );
 
+/// A friend this courier invited.
+class Invite {
+  Invite.fromRow(DbRow r)
+    : name = r['name'] ?? '',
+      status = _status(r['status']),
+      createdAt = _ts(r['created_at']);
+  final String name;
+  final AccountStatus status;
+  final DateTime? createdAt;
+}
+
 String accountStatusLabel(AccountStatus s) => switch (s) {
   AccountStatus.pending => 'قيد المراجعة',
   AccountStatus.active => 'مفعّل',
@@ -82,9 +93,19 @@ class Courier {
       signaturePath = r['signature_path'],
       pledgeText = r['pledge_text'] ?? '',
       pledgeSignedAt = _ts(r['pledge_signed_at']),
-      createdAt = _ts(r['created_at']);
+      createdAt = _ts(r['created_at']),
+      referredBy = r['referred_by'],
+      referrerName = r['referrer_name'],
+      referrerPhone = r['referrer_phone'],
+      referralPoints = _int(r['referral_points']);
+
+  /// Points from approved invited friends, not yet turned into balance.
+  final int referralPoints;
 
   final String id, name, phone, pledgeText;
+
+  /// The courier who invited this one ("invite a friend"), if any.
+  final String? referredBy, referrerName, referrerPhone;
   final AccountStatus status;
   final int balance, weeklyWarnings;
   final bool online;
@@ -220,6 +241,7 @@ String walletTypeLabel(String type) => switch (type) {
   'commission' => 'عمولة طلب',
   'fine' => 'غرامة',
   'adjustment' => 'تعديل من الإدارة',
+  'referral_bonus' => 'مكافأة دعوة الأصدقاء',
   _ => type,
 };
 
@@ -250,6 +272,12 @@ class AppSettings {
           (r?['min_daily_online_hours'] as num?)?.toInt() ?? 6,
       warningsBeforeFine = (r?['warnings_before_fine'] as num?)?.toInt() ?? 4,
       fineAmount = (r?['fine_amount'] as num?)?.toInt() ?? 1000,
+      referralPointsPerInvite =
+          (r?['referral_points_per_invite'] as num?)?.toInt() ?? 1,
+      referralPointsThreshold =
+          (r?['referral_points_threshold'] as num?)?.toInt() ?? 5,
+      referralRewardAmount =
+          (r?['referral_reward_amount'] as num?)?.toInt() ?? 5000,
       feeBands =
           ((r?['fee_bands'] as List?) ??
                   const [
@@ -271,7 +299,10 @@ class AppSettings {
       offerTimeoutSec,
       minDailyOnlineHours,
       warningsBeforeFine,
-      fineAmount;
+      fineAmount,
+      referralPointsPerInvite,
+      referralPointsThreshold,
+      referralRewardAmount;
   final List<({double maxKm, int fee})> feeBands;
 
   /// Same rule as the server: first band that covers the distance.

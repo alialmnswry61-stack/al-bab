@@ -12,5 +12,9 @@ const supabaseKey = String.fromEnvironment(
   defaultValue: 'sb_publishable_CoguOcwwtafICMxZnlauXA_icps_rkI',
 );
 
+/// Where friends download the courier app, added to "invite a friend"
+/// messages. Leave empty until the app has a public download page.
+const courierAppDownloadUrl = String.fromEnvironment('COURIER_APP_URL');
+
 Future<void> initAlBab() =>
     Supabase.initialize(url: supabaseUrl, publishableKey: supabaseKey);

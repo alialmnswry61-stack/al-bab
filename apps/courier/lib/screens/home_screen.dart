@@ -4,6 +4,7 @@ import 'package:al_bab_core/al_bab_core.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'active_order_screen.dart';
+import 'invite_screen.dart';
 import 'offer_card.dart';
 import 'wallet_screen.dart';
 
@@ -113,6 +114,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           appBar: AppBar(
             title: Text('أهلاً ${c.name.split(' ').first}'),
             actions: [
+              IconButton(
+                tooltip: 'دعوة صديق',
+                icon: const Icon(Icons.person_add_alt_1),
+                onPressed: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => InviteScreen(courier: c)),
+                ),
+              ),
               TextButton.icon(
                 onPressed: () => Navigator.push(
                   context,

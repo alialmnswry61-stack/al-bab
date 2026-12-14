@@ -61,7 +61,8 @@ class _CourierList extends StatelessWidget {
               ),
               title: Text(c.name),
               subtitle: Text(
-                '${c.phone} • إنذارات الأسبوع: ${c.weeklyWarnings}',
+                '${c.phone} • إنذارات الأسبوع: ${c.weeklyWarnings}'
+                '${c.referrerName == null ? '' : ' • مدعو من ${c.referrerName}'}',
                 textDirection: TextDirection.rtl,
               ),
               trailing: Text(formatIqd(c.balance)),
@@ -241,8 +242,18 @@ class CourierDetailScreen extends StatelessWidget {
                       Chip(
                         label: Text(c.phone, textDirection: TextDirection.ltr),
                       ),
+                      Chip(
+                        avatar: const Icon(Icons.group_add, size: 18),
+                        label: Text(
+                          c.referrerName == null
+                              ? 'مدعو من: لا أحد'
+                              : 'مدعو من: ${c.referrerName} (${c.referrerPhone})',
+                        ),
+                      ),
+                      Chip(label: Text('نقاط الدعوة: ${c.referralPoints}')),
                     ],
                   ),
+                  _InvitedBy(courierId: c.id),
                   const SizedBox(height: 12),
                   Wrap(
                     spacing: 8,
@@ -351,6 +362,32 @@ class _Doc extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [Text(label), StorageImage(path, height: 150)],
       ),
+    );
+  }
+}
+
+/// Couriers that this courier invited.
+class _InvitedBy extends StatelessWidget {
+  const _InvitedBy({required this.courierId});
+  final String courierId;
+
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder<List<Courier>>(
+      stream: AlBabApi.instance.couriers(),
+      builder: (context, snap) {
+        final invited = (snap.data ?? const <Courier>[])
+            .where((c) => c.referredBy == courierId)
+            .toList();
+        if (invited.isEmpty) return const SizedBox.shrink();
+        return Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: Text(
+            'دعا ${invited.length}: '
+            '${invited.map((c) => '${c.name} (${accountStatusLabel(c.status)})').join('، ')}',
+          ),
+        );
+      },
     );
   }
 }

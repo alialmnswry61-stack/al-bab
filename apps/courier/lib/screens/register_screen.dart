@@ -23,6 +23,7 @@ const courierPledge =
 class _RegisterCourierScreenState extends State<RegisterCourierScreen> {
   int _step = 0;
   final _name = TextEditingController();
+  final _referrer = TextEditingController();
   final Map<String, Uint8List> _photos = {};
   bool _pledgeAccepted = false;
   final _signature = SignatureController(
@@ -78,6 +79,7 @@ class _RegisterCourierScreenState extends State<RegisterCourierScreen> {
         'p_selfie_path': paths['selfie'],
         'p_signature_path': signaturePath,
         'p_pledge_accepted': true,
+        'p_referrer_phone': _referrer.text.trim(),
       });
     });
   }
@@ -146,6 +148,16 @@ class _RegisterCourierScreenState extends State<RegisterCourierScreen> {
                   leading: const Icon(Icons.phone),
                   title: const Text('رقم الهاتف'),
                   subtitle: Text(phone, textDirection: TextDirection.ltr),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: _referrer,
+                  keyboardType: TextInputType.phone,
+                  decoration: const InputDecoration(
+                    labelText: 'رقم صديقك الذي دعاك (اختياري)',
+                    hintText: '07xxxxxxxxx',
+                    prefixIcon: Icon(Icons.group_add),
+                  ),
                 ),
               ],
             ),
