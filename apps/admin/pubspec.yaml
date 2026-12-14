@@ -1,0 +1,26 @@
+name: albab_admin
+description: علباب - لوحة الإدارة (ويب)
+publish_to: none
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.9.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  al_bab_core:
+    path: ../../packages/al_bab_core
+  firebase_core: ^5.2.0
+  firebase_auth: ^7.1.0
+  cloud_firestore: ^7.2.0
+  material_ui: ^1.13.0
+  google_maps_flutter: ^2.20.1
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true

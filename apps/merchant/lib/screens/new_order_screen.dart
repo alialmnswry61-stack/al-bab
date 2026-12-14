@@ -1,0 +1,157 @@
+import 'package:al_bab_core/al_bab_core.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'order_screen.dart';
+
+/// Merchant fills the order by hand, or attaches a photo of the receipt.
+/// Customer phone, area and the order price are always required: the courier
+/// pays that price in cash at pickup.
+class NewOrderScreen extends StatefulWidget {
+  const NewOrderScreen({super.key, required this.merchant});
+  final Merchant merchant;
+
+  @override
+  State<NewOrderScreen> createState() => _NewOrderScreenState();
+}
+
+class _NewOrderScreenState extends State<NewOrderScreen> {
+  final _form = GlobalKey<FormState>();
+  final _phone = TextEditingController();
+  final _price = TextEditingController();
+  final _address = TextEditingController();
+  final _notes = TextEditingController();
+  Zone? _zone;
+  XFile? _receipt;
+
+  Future<void> _pickReceipt(ImageSource source) async {
+    final x = await ImagePicker().pickImage(source: source, imageQuality: 70, maxWidth: 1600);
+    if (x != null) setState(() => _receipt = x);
+  }
+
+  Future<void> _submit() async {
+    if (!_form.currentState!.validate() || _zone == null) return;
+    String? orderId;
+    final ok = await runWithFeedback(context, () async {
+      String? receiptPath;
+      if (_receipt != null) {
+        receiptPath = await uploadImage(await _receipt!.readAsBytes(), 'receipt', folder: 'receipts');
+      }
+      final res = await AlBabApi.instance.call('createOrder', {
+        'zoneId': _zone!.id,
+        'customerPhone': normalizeIraqiPhone(_phone.text),
+        'customerAddress': _address.text.trim(),
+        'itemsPrice': int.parse(_price.text.replaceAll(RegExp(r'[^0-9]'), '')),
+        'notes': _notes.text.trim(),
+        'receiptPhotoPath': receiptPath,
+      });
+      orderId = res['orderId'] as String?;
+    }, success: 'تم إرسال الطلب للمناديب');
+    if (ok && mounted && orderId != null) {
+      Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => OrderScreen(orderId: orderId!)));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final here = widget.merchant.location;
+    return Scaffold(
+      appBar: AppBar(title: const Text('طلب مندوب جديد')),
+      body: StreamBuilder<AppSettings>(
+        stream: AlBabApi.instance.settings(),
+        builder: (context, settingsSnap) {
+          final settings = settingsSnap.data ?? AppSettings.fromMap(null);
+          final km = (_zone?.center != null && here != null) ? distanceKm(here, _zone!.center!) : null;
+          final fee = km == null ? null : settings.feeFor(km);
+          return Form(
+            key: _form,
+            child: ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
+                StreamBuilder<List<Zone>>(
+                  stream: AlBabApi.instance.zones(),
+                  builder: (context, snap) => DropdownButtonFormField<Zone>(
+                    initialValue: _zone,
+                    decoration: const InputDecoration(labelText: 'منطقة الزبون'),
+                    items: [
+                      for (final z in snap.data ?? const <Zone>[]) DropdownMenuItem(value: z, child: Text(z.name)),
+                    ],
+                    validator: (v) => v == null ? 'اختر المنطقة' : null,
+                    onChanged: (z) => setState(() => _zone = z),
+                  ),
+                ),
+                if (_zone != null)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    child: Text(
+                      fee == null ? 'المنطقة خارج نطاق التوصيل' : 'أجرة التوصيل: ${formatIqd(fee)}',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                  ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: _phone,
+                  keyboardType: TextInputType.phone,
+                  textDirection: TextDirection.ltr,
+                  decoration: const InputDecoration(labelText: 'رقم هاتف الزبون'),
+                  validator: (v) => normalizeIraqiPhone(v ?? '') == null ? 'رقم غير صحيح' : null,
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: _price,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    labelText: 'سعر الطلب (دينار)',
+                    helperText: 'المبلغ الذي يدفعه المندوب لك نقداً عند الاستلام',
+                  ),
+                  validator: (v) =>
+                      int.tryParse((v ?? '').replaceAll(RegExp(r'[^0-9]'), '')) == null ? 'اكتب السعر' : null,
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: _address,
+                  decoration: const InputDecoration(labelText: 'عنوان الزبون (اختياري)'),
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: _notes,
+                  maxLines: 2,
+                  decoration: const InputDecoration(labelText: 'ملاحظات / تفاصيل الطلب (اختياري)'),
+                ),
+                const SizedBox(height: 16),
+                Text('صورة الوصل أو الفاتورة (اختياري)', style: Theme.of(context).textTheme.titleSmall),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () => _pickReceipt(ImageSource.camera),
+                        icon: const Icon(Icons.photo_camera),
+                        label: const Text('كاميرا'),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () => _pickReceipt(ImageSource.gallery),
+                        icon: const Icon(Icons.photo),
+                        label: const Text('المعرض'),
+                      ),
+                    ),
+                  ],
+                ),
+                if (_receipt != null)
+                  const Padding(
+                    padding: EdgeInsets.only(top: 8),
+                    child: Text('✓ تم إرفاق صورة الوصل'),
+                  ),
+                const SizedBox(height: 24),
+                FilledButton(onPressed: fee == null ? null : _submit, child: const Text('اطلب مندوب')),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+}

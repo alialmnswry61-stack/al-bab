@@ -1,0 +1,127 @@
+import 'dart:async';
+
+import 'package:al_bab_core/al_bab_core.dart';
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+/// An incoming order with a countdown. It disappears when time runs out,
+/// when the courier answers, or when another courier accepts first.
+class OfferCard extends StatefulWidget {
+  const OfferCard({super.key, required this.offer, this.me});
+  final Offer offer;
+  final LatLngPoint? me;
+
+  @override
+  State<OfferCard> createState() => _OfferCardState();
+}
+
+class _OfferCardState extends State<OfferCard> {
+  late Timer _timer;
+  late int _left;
+  bool _hidden = false;
+
+  int get _remaining => widget.offer.expiresAt.difference(DateTime.now()).inSeconds.clamp(0, 99);
+
+  @override
+  void initState() {
+    super.initState();
+    _left = _remaining;
+    HapticFeedback.heavyImpact();
+    SystemSound.play(SystemSoundType.alert);
+    _timer = Timer.periodic(const Duration(milliseconds: 250), (_) {
+      final r = _remaining;
+      if (r != _left) setState(() => _left = r);
+      if (r == 0) {
+        _timer.cancel();
+        setState(() => _hidden = true);
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer.cancel();
+    super.dispose();
+  }
+
+  Future<void> _answer(bool accept) async {
+    _timer.cancel();
+    setState(() => _hidden = true);
+    final api = AlBabApi.instance;
+    if (accept) {
+      await runWithFeedback(context, () => api.call('acceptOffer', {'orderId': widget.offer.orderId}),
+          success: 'تم قبول الطلب، توجه إلى المحل');
+    } else {
+      await api.call('rejectOffer', {'orderId': widget.offer.orderId}).catchError((_) => <String, dynamic>{});
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_hidden) return const SizedBox.shrink();
+    final o = widget.offer;
+    final theme = Theme.of(context);
+    final km = (widget.me != null && o.merchantLocation != null)
+        ? distanceKm(widget.me!, o.merchantLocation!)
+        : o.distanceToMerchantKm;
+    return Card(
+      margin: const EdgeInsets.all(12),
+      elevation: 8,
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(child: Text('طلب جديد من ${o.merchantName}', style: theme.textTheme.titleLarge)),
+                SizedBox(
+                  width: 48,
+                  height: 48,
+                  child: Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      CircularProgressIndicator(value: _left / 10, strokeWidth: 5),
+                      Text('$_left', style: theme.textTheme.titleLarge),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            _row('المسافة إلى المحل', '${km.toStringAsFixed(1)} كم'),
+            _row('التوصيل إلى', o.zoneName),
+            _row('سعر الطلب (تدفعه للمحل)', formatIqd(o.itemsPrice)),
+            _row('أجرة التوصيل', formatIqd(o.deliveryFee)),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: FilledButton(
+                    onPressed: () => _answer(true),
+                    style: FilledButton.styleFrom(backgroundColor: Colors.green.shade700),
+                    child: const Text('قبول'),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: () => _answer(false),
+                    style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(52)),
+                    child: const Text('رفض'),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _row(String label, String value) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 2),
+        child: Row(children: [Expanded(child: Text(label)), Text(value, style: const TextStyle(fontWeight: FontWeight.bold))]),
+      );
+}

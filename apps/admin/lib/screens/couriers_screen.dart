@@ -1,0 +1,276 @@
+import 'package:al_bab_core/al_bab_core.dart';
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+class CouriersScreen extends StatelessWidget {
+  const CouriersScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return DefaultTabController(
+      length: 3,
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text('المناديب'),
+          bottom: const TabBar(tabs: [
+            Tab(text: 'بانتظار الموافقة'),
+            Tab(text: 'المفعّلون'),
+            Tab(text: 'الموقوفون والمرفوضون'),
+          ]),
+        ),
+        body: const TabBarView(children: [
+          _CourierList(statuses: ['pending']),
+          _CourierList(statuses: ['active']),
+          _CourierList(statuses: ['suspended', 'rejected']),
+        ]),
+      ),
+    );
+  }
+}
+
+class _CourierList extends StatelessWidget {
+  const _CourierList({required this.statuses});
+  final List<String> statuses;
+
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder(
+      stream: AlBabApi.instance.db.collection('couriers').where('status', whereIn: statuses).snapshots(),
+      builder: (context, snap) {
+        if (!snap.hasData) return const Center(child: CircularProgressIndicator());
+        final list = snap.data!.docs.map(Courier.fromDoc).toList()..sort((a, b) => a.name.compareTo(b.name));
+        if (list.isEmpty) return const Center(child: Text('لا يوجد'));
+        return ListView.separated(
+          itemCount: list.length,
+          separatorBuilder: (_, _) => const Divider(height: 1),
+          itemBuilder: (context, i) {
+            final c = list[i];
+            return ListTile(
+              leading: Icon(Icons.circle, size: 14, color: c.online ? Colors.green : Colors.grey),
+              title: Text(c.name),
+              subtitle: Text('${c.phone} • إنذارات الأسبوع: ${c.weeklyWarnings}', textDirection: TextDirection.rtl),
+              trailing: Text(formatIqd(c.balance)),
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => CourierDetailScreen(id: c.id))),
+            );
+          },
+        );
+      },
+    );
+  }
+}
+
+class CourierDetailScreen extends StatelessWidget {
+  const CourierDetailScreen({super.key, required this.id});
+  final String id;
+
+  Future<void> _setStatus(BuildContext context, String status) =>
+      runWithFeedback(context, () => AlBabApi.instance.call('setAccountStatus', {
+            'collection': 'couriers',
+            'uid': id,
+            'status': status,
+          }), success: 'تم');
+
+  Future<void> _topUp(BuildContext context, AppSettings settings) async {
+    final amount = TextEditingController(text: '${settings.minTopUp}');
+    final reference = TextEditingController();
+    var method = 'cash';
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => StatefulBuilder(
+        builder: (c, setState) => AlertDialog(
+          title: const Text('شحن المحفظة'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: amount,
+                keyboardType: TextInputType.number,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                decoration: InputDecoration(labelText: 'المبلغ (أقل شيء ${formatIqd(settings.minTopUp)})'),
+              ),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<String>(
+                initialValue: method,
+                decoration: const InputDecoration(labelText: 'طريقة الدفع'),
+                items: const [
+                  DropdownMenuItem(value: 'cash', child: Text('نقداً')),
+                  DropdownMenuItem(value: 'zain_cash', child: Text('زين كاش')),
+                  DropdownMenuItem(value: 'qi_card', child: Text('كي كارد')),
+                ],
+                onChanged: (v) => setState(() => method = v!),
+              ),
+              const SizedBox(height: 12),
+              TextField(controller: reference, decoration: const InputDecoration(labelText: 'رقم العملية (اختياري)')),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('إلغاء')),
+            TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('شحن')),
+          ],
+        ),
+      ),
+    );
+    if (ok == true && context.mounted) {
+      await runWithFeedback(
+        context,
+        () => AlBabApi.instance.call('topUpWallet', {
+          'courierId': id,
+          'amount': int.tryParse(amount.text) ?? 0,
+          'method': method,
+          'reference': reference.text.trim(),
+        }),
+        success: 'تم الشحن',
+      );
+    }
+  }
+
+  Future<void> _adjust(BuildContext context) async {
+    final amount = TextEditingController();
+    final note = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('تعديل الرصيد'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: amount,
+              decoration: const InputDecoration(labelText: 'المبلغ (سالب للخصم، مثل -1000)'),
+            ),
+            const SizedBox(height: 12),
+            TextField(controller: note, decoration: const InputDecoration(labelText: 'السبب')),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('إلغاء')),
+          TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('حفظ')),
+        ],
+      ),
+    );
+    if (ok == true && context.mounted) {
+      await runWithFeedback(
+        context,
+        () => AlBabApi.instance.call('adjustWallet', {
+          'courierId': id,
+          'amount': int.tryParse(amount.text.trim()) ?? 0,
+          'note': note.text.trim(),
+        }),
+        success: 'تم التعديل',
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final api = AlBabApi.instance;
+    return StreamBuilder<AppSettings>(
+      stream: api.settings(),
+      builder: (context, settingsSnap) {
+        final settings = settingsSnap.data ?? AppSettings.fromMap(null);
+        return StreamBuilder(
+          stream: api.db.collection('couriers').doc(id).snapshots(),
+          builder: (context, snap) {
+            if (!snap.hasData) return const Scaffold(body: Center(child: CircularProgressIndicator()));
+            final c = Courier.fromDoc(snap.data!);
+            return Scaffold(
+              appBar: AppBar(title: Text(c.name)),
+              body: ListView(
+                padding: const EdgeInsets.all(16),
+                children: [
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      Chip(label: Text(accountStatusLabel(c.status))),
+                      Chip(label: Text('الرصيد: ${formatIqd(c.balance)}')),
+                      Chip(label: Text(c.online ? 'متصل' : 'غير متصل')),
+                      Chip(label: Text('إنذارات الأسبوع: ${c.weeklyWarnings}')),
+                      Chip(label: Text(c.phone, textDirection: TextDirection.ltr)),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      if (c.status != AccountStatus.active)
+                        FilledButton(
+                          onPressed: () => _setStatus(context, 'active'),
+                          style: FilledButton.styleFrom(minimumSize: const Size(140, 44)),
+                          child: const Text('تفعيل'),
+                        ),
+                      if (c.status == AccountStatus.pending)
+                        OutlinedButton(onPressed: () => _setStatus(context, 'rejected'), child: const Text('رفض')),
+                      if (c.status == AccountStatus.active)
+                        OutlinedButton(onPressed: () => _setStatus(context, 'suspended'), child: const Text('إيقاف')),
+                      OutlinedButton.icon(
+                        onPressed: () => _topUp(context, settings),
+                        icon: const Icon(Icons.add_card),
+                        label: const Text('شحن المحفظة'),
+                      ),
+                      OutlinedButton(onPressed: () => _adjust(context), child: const Text('تعديل الرصيد')),
+                    ],
+                  ),
+                  const SizedBox(height: 24),
+                  Text('المستمسكات', style: Theme.of(context).textTheme.titleMedium),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 12,
+                    runSpacing: 12,
+                    children: [
+                      _Doc('البطاقة الوطنية (وجه)', c.nationalIdFrontPath),
+                      _Doc('البطاقة الوطنية (ظهر)', c.nationalIdBackPath),
+                      _Doc('بطاقة السكن', c.residenceCardPath),
+                      _Doc('الصورة الشخصية', c.selfiePath),
+                    ],
+                  ),
+                  const SizedBox(height: 24),
+                  Text('التعهد', style: Theme.of(context).textTheme.titleMedium),
+                  Text('أنا ${c.name}\n${c.pledgeText}'),
+                  Text('وُقّع في: ${formatDateTime(c.pledgeSignedAt)}'),
+                  const SizedBox(height: 8),
+                  _Doc('التوقيع', c.signaturePath),
+                  const SizedBox(height: 24),
+                  Text('حركات المحفظة', style: Theme.of(context).textTheme.titleMedium),
+                  StreamBuilder<List<WalletTx>>(
+                    stream: api.walletTransactions(id),
+                    builder: (context, tx) => Column(
+                      children: [
+                        for (final t in tx.data ?? const <WalletTx>[])
+                          ListTile(
+                            dense: true,
+                            title: Text(walletTypeLabel(t.type)),
+                            subtitle: Text(
+                                [formatDateTime(t.createdAt), t.note].where((s) => s.isNotEmpty).join(' • ')),
+                            trailing: Text('${formatIqd(t.amount)}  →  ${formatIqd(t.balanceAfter)}'),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+}
+
+class _Doc extends StatelessWidget {
+  const _Doc(this.label, this.path);
+  final String label;
+  final String? path;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: 240,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [Text(label), StorageImage(path, height: 150)],
+      ),
+    );
+  }
+}
