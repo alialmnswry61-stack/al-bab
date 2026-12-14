@@ -67,6 +67,7 @@
 
 ```bash
 cd functions && npm test                 # قواعد العمل (المحفظة، الأجرة، الإنذارات...)
+cd functions && npm run e2e              # المسار كاملاً على محاكي Firebase (يحتاج firebase-tools و Java)
 cd packages/al_bab_core && flutter test  # أرقام الهواتف والأجرة
 ```
 

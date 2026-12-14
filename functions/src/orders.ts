@@ -31,12 +31,19 @@ function offerId(orderId: string, courierId: string): string {
   return `${orderId}_${courierId}`;
 }
 
-async function enqueueRound(orderId: string, round: number, delaySeconds: number) {
+async function enqueueRound(orderId: string, attempt: number, round: number, delaySeconds: number) {
   const queue = getFunctions().taskQueue(`locations/${REGION}/functions/dispatchRound`);
-  await queue.enqueue(
-    { orderId, round },
-    { scheduleDelaySeconds: delaySeconds, id: `${orderId}-r${round}` },
-  );
+  try {
+    // Task ids stay reserved for a while after they run, so each retry by the
+    // merchant ("attempt") gets its own ids.
+    await queue.enqueue(
+      { orderId, attempt, round },
+      { scheduleDelaySeconds: delaySeconds, id: `${orderId}-a${attempt}-r${round}` },
+    );
+  } catch (err) {
+    if (String((err as { code?: string }).code).endsWith("task-already-exists")) return;
+    throw err;
+  }
 }
 
 /** Marks every still-pending offer of an order with the given status. */
@@ -57,11 +64,12 @@ async function closePendingOffers(orderId: string, status: "expired" | "taken" |
  * round's radius who have not been offered it yet. Then schedule the next
  * round for when the offers expire.
  */
-export async function runRound(orderId: string, round: number): Promise<void> {
+export async function runRound(orderId: string, attempt: number, round: number): Promise<void> {
   const settings = await loadSettings();
   const orderRef = db.collection("orders").doc(orderId);
   const order = (await orderRef.get()).data();
   if (!order || order.status !== "searching") return;
+  if ((order.dispatchAttempt ?? 0) !== attempt) return; // task from an older attempt
   if ((order.dispatchRound ?? -1) >= round) return; // already ran (task retried)
 
   await closePendingOffers(orderId, "expired");
@@ -116,7 +124,8 @@ export async function runRound(orderId: string, round: number): Promise<void> {
   }
   batch.update(orderRef, {
     dispatchRound: round,
-    offeredTo: FieldValue.arrayUnion(...chosen.map((c) => c.id)),
+    // arrayUnion() with no elements is rejected by Firestore.
+    ...(chosen.length > 0 ? { offeredTo: FieldValue.arrayUnion(...chosen.map((c) => c.id)) } : {}),
     updatedAt: FieldValue.serverTimestamp(),
   });
   await batch.commit();
@@ -129,15 +138,18 @@ export async function runRound(orderId: string, round: number): Promise<void> {
       }),
     ),
   );
-  // +1s so a courier pressing "accept" at the last moment is not cut off.
-  await enqueueRound(orderId, round + 1, chosen.length > 0 ? settings.offerTimeoutSec + 1 : 2);
+  logger.info("dispatch round", { orderId, attempt, round, radius, offered: chosen.length });
+  // Wait for the offers to expire (+1s so a courier pressing "accept" at the
+  // last moment is not cut off). With no one offered we still wait, since a
+  // courier may come online meanwhile.
+  await enqueueRound(orderId, attempt, round + 1, settings.offerTimeoutSec + 1);
 }
 
 export const dispatchRound = onTaskDispatched(
   { retryConfig: { maxAttempts: 3, minBackoffSeconds: 2 }, rateLimits: { maxConcurrentDispatches: 50 } },
   async (req) => {
-    const { orderId, round } = req.data as { orderId: string; round: number };
-    await runRound(orderId, round);
+    const { orderId, attempt, round } = req.data as { orderId: string; attempt?: number; round: number };
+    await runRound(orderId, attempt ?? 0, round);
   },
 );
 
@@ -189,13 +201,14 @@ export const createOrder = onCall(async (req) => {
     courierId: null,
     courierName: null,
     courierPhone: null,
+    dispatchAttempt: 0,
     dispatchRound: -1,
     offeredTo: [],
     refusalReason: null,
     createdAt: FieldValue.serverTimestamp(),
     updatedAt: FieldValue.serverTimestamp(),
   });
-  await runRound(ref.id, 0);
+  await runRound(ref.id, 0, 0);
   return { orderId: ref.id, deliveryFee };
 });
 
@@ -204,13 +217,21 @@ export const retryDispatch = onCall(async (req) => {
   const uid = requireRole(req, "merchant");
   const orderId = requireString(req.data?.orderId, "orderId");
   const ref = db.collection("orders").doc(orderId);
-  await db.runTransaction(async (tx) => {
+  const attempt = await db.runTransaction(async (tx) => {
     const order = (await tx.get(ref)).data();
     if (!order || order.merchantId !== uid) throw new HttpsError("not-found", "الطلب غير موجود");
     if (order.status !== "no_courier") throw new HttpsError("failed-precondition", "لا يمكن إعادة الطلب الآن");
-    tx.update(ref, { status: "searching", dispatchRound: -1, offeredTo: [], updatedAt: FieldValue.serverTimestamp() });
+    const attempt = (order.dispatchAttempt ?? 0) + 1;
+    tx.update(ref, {
+      status: "searching",
+      dispatchAttempt: attempt,
+      dispatchRound: -1,
+      offeredTo: [],
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+    return attempt;
   });
-  await runRound(orderId, 0);
+  await runRound(orderId, attempt, 0);
   return { ok: true };
 });
 
