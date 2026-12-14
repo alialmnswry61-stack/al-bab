@@ -1,0 +1,25 @@
+rules_version = '2';
+
+// uploads/{uid}/... : each user uploads only into their own folder.
+// ID cards and selfies are visible only to the owner and the admin.
+// Order receipts are also visible to couriers (they need the receipt to pick up).
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isAdmin() { return request.auth != null && request.auth.token.role == 'admin'; }
+    function isOwner(uid) { return request.auth != null && request.auth.uid == uid; }
+    function isImage() {
+      return request.resource.size < 10 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*');
+    }
+
+    match /uploads/{uid}/receipts/{file} {
+      allow read: if isOwner(uid) || isAdmin() || (request.auth != null && request.auth.token.role == 'courier');
+      allow create: if isOwner(uid) && isImage();
+    }
+
+    match /uploads/{uid}/{file} {
+      allow read: if isOwner(uid) || isAdmin();
+      allow create, update: if isOwner(uid) && isImage();
+    }
+  }
+}
