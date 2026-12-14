@@ -99,7 +99,10 @@ class _RegisterCourierScreenState extends State<RegisterCourierScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final phone = Supabase.instance.client.auth.currentUser?.phone ?? '';
+    final phone =
+        Supabase.instance.client.auth.currentUser?.userMetadata?['phone']
+            as String? ??
+        '';
     return Scaffold(
       appBar: AppBar(
         title: const Text('تسجيل مندوب جديد'),

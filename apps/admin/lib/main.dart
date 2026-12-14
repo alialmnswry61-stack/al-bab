@@ -49,7 +49,7 @@ class AdminApp extends StatelessWidget {
                   title: 'ليست لديك صلاحية الإدارة',
                   message:
                       'هذا الرقم ليس حساب إدارة. لجعله مديراً شغّل في Supabase:\n'
-                      "select make_admin('${user.phone ?? ''}');\n"
+                      "select make_admin('${user.userMetadata?['phone'] ?? ''}');\n"
                       'ثم سجّل الخروج والدخول.',
                   onSignOut: signOut,
                 );

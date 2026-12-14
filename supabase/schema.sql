@@ -231,9 +231,18 @@ end $$;
 -- =====================================================================
 -- Registration
 -- =====================================================================
+-- Accounts sign in with phone + password. To work without an SMS provider the
+-- app stores them as email accounts named {phone digits}@phone.albab.app with
+-- the phone also in the user metadata.
+create or replace function user_phone(u auth.users) returns text
+language sql stable as $$
+  select coalesce(normalize_phone(u.phone), normalize_phone(u.raw_user_meta_data->>'phone'),
+                  normalize_phone(split_part(u.email, '@', 1)))
+$$;
+
 create or replace function account_phone() returns text
 language sql stable security definer set search_path = public, auth as $$
-  select coalesce(normalize_phone(phone), phone) from auth.users where id = auth.uid()
+  select user_phone(u) from auth.users u where id = auth.uid()
 $$;
 
 create or replace function register_merchant(p_name text, p_category text, p_address text,
@@ -661,8 +670,7 @@ create or replace function make_admin(p_phone text) returns text
 language plpgsql security definer set search_path = public, auth as $$
 declare uid uuid;
 begin
-  select id into uid from auth.users
-  where normalize_phone(phone) = normalize_phone(p_phone) or phone = p_phone limit 1;
+  select id into uid from auth.users u where user_phone(u) = normalize_phone(p_phone) limit 1;
   if uid is null then return 'لا يوجد حساب بهذا الرقم. سجّل أولاً من لوحة الإدارة.'; end if;
   insert into profiles (id, role) values (uid, 'admin') on conflict (id) do update set role = 'admin';
   return 'تم: هذا الرقم أصبح مديراً';

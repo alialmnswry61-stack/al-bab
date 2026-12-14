@@ -30,7 +30,7 @@
 
 1. أنشئ حساباً في [supabase.com](https://supabase.com) ثم New project. اختر المنطقة **Frankfurt (eu-central-1)** واحفظ كلمة مرور قاعدة البيانات.
 2. **SQL Editor** ← New query ← الصق محتوى `supabase/schema.sql` ← Run. ثم نفس الشيء لـ `supabase/platform.sql`.
-3. **Authentication ← Sign In / Providers ← Phone**: فعّله، وأوقف **Confirm phone** (التسجيل برقم الهاتف وكلمة مرور بدون رسائل SMS في النسخة الأولى).
+3. **Authentication ← Sign In / Providers ← Email**: أوقف **Confirm email**. التطبيق يسجّل الدخول برقم الهاتف وكلمة مرور، ويحفظ الحساب داخلياً كبريد `رقم@phone.albab.app` بدون إرسال أي رسالة، فلا حاجة لمزوّد SMS في النسخة الأولى.
 4. **Project Settings ← API Keys**: انسخ **Project URL** و **Publishable key** وضعهما في `packages/al_bab_core/lib/src/config.dart`.
 5. كل رفع إلى `main` يبني ملفات APK الثلاثة تلقائياً ويضعها في صفحة **Releases**.
 6. سجّل حساباً جديداً في تطبيق الإدارة، ثم في SQL Editor شغّل:

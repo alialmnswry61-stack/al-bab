@@ -16,9 +16,11 @@ create or replace function pg_temp.check(ok boolean, what text) returns void lan
 begin if ok is not true then raise exception 'CHECK FAILED: %', what; end if; end $$;
 
 -- Users: admin, merchant, couriers c1 c2 (near), c3 (far), c4 (no balance)
-insert into auth.users values
-  ('00000000-0000-0000-0000-00000000000a', '9647700000001'),
-  ('00000000-0000-0000-0000-00000000000b', '9647700000002'),
+-- Phone accounts (as the app creates them) and one native phone account.
+insert into auth.users (id, email, raw_user_meta_data) values
+  ('00000000-0000-0000-0000-00000000000a', '9647700000001@phone.albab.app', '{"phone": "+9647700000001"}'),
+  ('00000000-0000-0000-0000-00000000000b', '9647700000002@phone.albab.app', '{"phone": "+9647700000002"}');
+insert into auth.users (id, phone) values
   ('00000000-0000-0000-0000-0000000000c1', '9647700000003'),
   ('00000000-0000-0000-0000-0000000000c2', '9647700000004'),
   ('00000000-0000-0000-0000-0000000000c3', '9647700000005'),

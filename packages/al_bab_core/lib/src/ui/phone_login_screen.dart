@@ -4,7 +4,12 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../format.dart';
 
 /// Phone number + password. New users create an account on the same screen.
-/// (SMS codes can be added later with an SMS provider in Supabase.)
+/// To work without an SMS provider, the account is stored in Supabase as an
+/// email account named {phone digits}@phone.albab.app (no email is ever sent).
+/// SMS codes can be added later with an SMS provider in Supabase.
+String phoneAccountEmail(String e164Phone) =>
+    '${e164Phone.replaceAll('+', '')}@phone.albab.app';
+
 class PhoneLoginScreen extends StatefulWidget {
   const PhoneLoginScreen({super.key, required this.title, this.subtitle});
   final String title;
@@ -38,16 +43,24 @@ class _PhoneLoginScreenState extends State<PhoneLoginScreen> {
     final auth = Supabase.instance.client.auth;
     try {
       if (_newAccount) {
-        await auth.signUp(phone: phone, password: _password.text);
+        await auth.signUp(
+          email: phoneAccountEmail(phone),
+          password: _password.text,
+          data: {'phone': phone},
+        );
       } else {
-        await auth.signInWithPassword(phone: phone, password: _password.text);
+        await auth.signInWithPassword(
+          email: phoneAccountEmail(phone),
+          password: _password.text,
+        );
       }
     } on AuthException catch (e) {
       setState(
         () => _error = switch (e.code) {
           'invalid_credentials' => 'الرقم أو كلمة المرور غير صحيحة',
           'user_already_exists' ||
-          'phone_exists' => 'هذا الرقم مسجل، اختر "لدي حساب"',
+          'email_exists' => 'هذا الرقم مسجل، اختر "لدي حساب"',
+          'email_not_confirmed' => 'أوقف "Confirm email" في إعدادات Supabase',
           _ => e.message,
         },
       );
