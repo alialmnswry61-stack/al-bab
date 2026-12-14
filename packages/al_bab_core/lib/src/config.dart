@@ -9,7 +9,7 @@ const supabaseUrl = String.fromEnvironment(
 );
 const supabaseKey = String.fromEnvironment(
   'SUPABASE_KEY',
-  defaultValue: 'YOUR-PUBLISHABLE-KEY',
+  defaultValue: 'sb_publishable_CoguOcwwtafICMxZnlauXA_icps_rkI',
 );
 
 Future<void> initAlBab() =>
