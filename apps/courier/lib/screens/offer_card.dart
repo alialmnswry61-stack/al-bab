@@ -4,6 +4,8 @@ import 'package:al_bab_core/al_bab_core.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../offer_alerts.dart';
+
 /// An incoming order with a countdown. It disappears when time runs out,
 /// when the courier answers, or when another courier accepts first.
 class OfferCard extends StatefulWidget {
@@ -28,12 +30,12 @@ class _OfferCardState extends State<OfferCard> {
     super.initState();
     _left = _remaining;
     HapticFeedback.heavyImpact();
-    SystemSound.play(SystemSoundType.alert);
     _timer = Timer.periodic(const Duration(milliseconds: 250), (_) {
       final r = _remaining;
       if (r != _left) setState(() => _left = r);
       if (r == 0) {
         _timer.cancel();
+        OfferAlerts.stop();
         setState(() => _hidden = true);
       }
     });
@@ -47,14 +49,29 @@ class _OfferCardState extends State<OfferCard> {
 
   Future<void> _answer(bool accept) async {
     _timer.cancel();
+    OfferAlerts.stop();
     setState(() => _hidden = true);
     final api = AlBabApi.instance;
     if (accept) {
-      await runWithFeedback(
-        context,
-        () => api.rpc('accept_offer', {'p_order': widget.offer.orderId}),
-        success: 'تم قبول الطلب، توجه إلى المحل',
-      );
+      // No loading dialog here: on success the home screen opens the order
+      // (shop location) by itself as soon as it is assigned.
+      final messenger = ScaffoldMessenger.of(context);
+      try {
+        await api.rpc('accept_offer', {'p_order': widget.offer.orderId});
+        messenger.showSnackBar(
+          const SnackBar(content: Text('تم قبول الطلب، توجّه إلى المحل')),
+        );
+      } catch (e) {
+        messenger.showSnackBar(
+          SnackBar(
+            content: Text(
+              e is AlBabException
+                  ? e.message
+                  : 'تعذر قبول الطلب، حاول مرة أخرى',
+            ),
+          ),
+        );
+      }
     } else {
       await api
           .rpc('reject_offer', {'p_order': widget.offer.orderId})

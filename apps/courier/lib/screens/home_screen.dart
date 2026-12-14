@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:al_bab_core/al_bab_core.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../offer_alerts.dart';
 import 'active_order_screen.dart';
 import 'invite_screen.dart';
 import 'offer_card.dart';
@@ -24,6 +25,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   int _todaySeconds = 0;
   int _requiredSeconds = 6 * 3600;
   LatLngPoint? _me;
+  StreamSubscription<List<Offer>>? _offersSub;
+  final _rung = <String>{};
+  List<Offer> _offers = const [];
 
   @override
   void initState() {
@@ -31,20 +35,65 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     if (widget.courier.online) _startHeartbeat();
     _beat(online: widget.courier.online, quiet: true);
+    OfferAlerts.setOnline(widget.courier.online);
+    // Listened to here, not in build(): build() does not run while the app
+    // is in the background, but offers must still ring.
+    _offersSub = _api.pendingOffers(widget.courier.id).listen(_onOffers);
+    if (widget.courier.activeOrderId != null) {
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _openOrder(widget.courier.activeOrderId!),
+      );
+    }
   }
 
   @override
   void didUpdateWidget(HomeScreen old) {
     super.didUpdateWidget(old);
+    final c = widget.courier;
     // The server switches couriers offline when their balance runs out.
-    if (!widget.courier.online && _heartbeat != null) _stopHeartbeat();
+    if (!c.online && _heartbeat != null) _stopHeartbeat();
+    if (c.online != old.courier.online) OfferAlerts.setOnline(c.online);
+    // Just accepted an order: go straight to the shop's location.
+    if (c.activeOrderId != null &&
+        c.activeOrderId != old.courier.activeOrderId) {
+      OfferAlerts.stop();
+      _openOrder(c.activeOrderId!);
+    }
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _offersSub?.cancel();
     _stopHeartbeat();
     super.dispose();
+  }
+
+  void _onOffers(List<Offer> offers) {
+    if (mounted) setState(() => _offers = offers);
+    final c = widget.courier;
+    final live = offers
+        .where((o) => o.expiresAt.isAfter(DateTime.now()))
+        .toList();
+    if (live.isEmpty || !c.online || c.activeOrderId != null) {
+      OfferAlerts.stop();
+      return;
+    }
+    for (final o in live) {
+      if (_rung.add(o.id)) OfferAlerts.ring(o);
+    }
+  }
+
+  String? _openOrderId;
+
+  Future<void> _openOrder(String orderId) async {
+    if (!mounted || _openOrderId == orderId) return;
+    _openOrderId = orderId;
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => ActiveOrderScreen(orderId: orderId)),
+    );
+    _openOrderId = null;
   }
 
   @override
@@ -143,6 +192,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       ),
                     );
                   } else if (v == 'logout') {
+                    OfferAlerts.setOnline(false);
                     _beat(online: false, quiet: true).whenComplete(signOut);
                   }
                 },
@@ -179,23 +229,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   right: 16,
                   bottom: 24,
                   child: FilledButton.icon(
-                    onPressed: () => Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) =>
-                            ActiveOrderScreen(orderId: c.activeOrderId!),
-                      ),
-                    ),
+                    onPressed: () => _openOrder(c.activeOrderId!),
                     icon: const Icon(Icons.delivery_dining),
                     label: const Text('الطلب الحالي'),
                   ),
                 ),
               if (c.online && c.activeOrderId == null)
-                StreamBuilder<List<Offer>>(
-                  stream: _api.pendingOffers(c.id),
-                  builder: (context, snap) {
+                Builder(
+                  builder: (context) {
                     final offers =
-                        (snap.data ?? const <Offer>[])
+                        _offers
                             .where((o) => o.expiresAt.isAfter(DateTime.now()))
                             .toList()
                           ..sort((a, b) => a.expiresAt.compareTo(b.expiresAt));
