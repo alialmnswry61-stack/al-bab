@@ -17,7 +17,7 @@ create table if not exists settings (
   offer_timeout_sec int not null default 10,
   dispatch_radii_km numeric[] not null default '{3,5,8,12}',
   -- Fixed fee per area, by the area's distance from the merchant.
-  fee_bands jsonb not null default '[{"max_km":3,"fee":2000},{"max_km":6,"fee":3000},{"max_km":10,"fee":4000},{"max_km":15,"fee":5000}]',
+  fee_bands jsonb not null default '[{"max_km":3,"fee":2000},{"max_km":6,"fee":3000},{"max_km":10,"fee":4000},{"max_km":15,"fee":5000},{"max_km":25,"fee":7000},{"max_km":40,"fee":10000},{"max_km":60,"fee":15000}]',
   min_daily_online_hours int not null default 6,
   warnings_before_fine int not null default 4,
   fine_amount int not null default 1000

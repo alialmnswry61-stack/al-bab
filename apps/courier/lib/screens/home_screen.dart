@@ -278,7 +278,7 @@ class _MerchantsMap extends StatelessWidget {
         );
         return AlBabMap(
           key: ValueKey(me == null),
-          center: me ?? baghdadCenter,
+          center: me ?? defaultCenter,
           pins: [
             for (final m in merchants)
               MapPin(

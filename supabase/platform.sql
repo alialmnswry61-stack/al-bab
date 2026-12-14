@@ -45,12 +45,12 @@ select cron.schedule('albab-dispatch', '5 seconds', 'select public.dispatch_tick
 select cron.unschedule(jobid) from cron.job where jobname = 'albab-daily-review';
 select cron.schedule('albab-daily-review', '10 21 * * *', 'select public.daily_activity_review()');
 
--- ---------- Sample delivery areas in Baghdad (approximate; edit in the admin app) ----------
+-- ---------- Launch delivery areas: Najaf governorate (approximate centers; edit in the admin app) ----------
 insert into public.zones (name, lat, lng)
 select * from (values
-  ('المنصور', 33.3152, 44.3366), ('الكرادة', 33.3070, 44.4310), ('زيونة', 33.3290, 44.4560),
-  ('الأعظمية', 33.3770, 44.3700), ('الكاظمية', 33.3800, 44.3390), ('اليرموك', 33.3000, 44.3360),
-  ('الجادرية', 33.2780, 44.3800), ('الدورة', 33.2490, 44.3990), ('مدينة الصدر', 33.3900, 44.4600),
-  ('البياع', 33.2710, 44.3290)
+  ('النجف - المدينة القديمة', 31.9961, 44.3147), ('الكوفة', 32.0300, 44.4000),
+  ('الحيرة', 31.8850, 44.4500), ('الحرية', 32.0700, 44.3700), ('العباسية', 32.1100, 44.4700),
+  ('المناذرة - أبو صخير', 31.7965, 44.4116), ('المشخاب', 31.8042, 44.4892),
+  ('القادسية', 31.6800, 44.5500), ('الحيدرية', 32.2800, 44.2100)
 ) as v(name, lat, lng)
 where not exists (select 1 from public.zones);

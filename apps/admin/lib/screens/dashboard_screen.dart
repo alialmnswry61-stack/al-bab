@@ -70,7 +70,7 @@ class DashboardScreen extends StatelessWidget {
                     (c) => c.online && c.location != null,
                   );
                   return AlBabMap(
-                    center: baghdadCenter,
+                    center: defaultCenter,
                     zoom: 12,
                     pins: [
                       for (final m in merchants)

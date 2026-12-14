@@ -6,8 +6,8 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../models/models.dart';
 
-/// Center of Baghdad, used when GPS is not available.
-const baghdadCenter = LatLngPoint(33.3152, 44.3661);
+/// Center of Najaf (launch city), used when GPS is not available.
+const defaultCenter = LatLngPoint(31.9961, 44.3147);
 
 /// Current GPS position, asking for permission if needed. Null if denied.
 Future<LatLngPoint?> currentPosition() async {
@@ -151,7 +151,7 @@ class _LocationPickerScreenState extends State<LocationPickerScreen> {
         alignment: Alignment.center,
         children: [
           AlBabMap(
-            center: widget.initial ?? baghdadCenter,
+            center: widget.initial ?? defaultCenter,
             zoom: 15,
             controller: _map,
           ),
