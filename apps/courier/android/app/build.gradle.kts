@@ -15,7 +15,6 @@ android {
     }
 
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
         applicationId = "iq.albab.albab_courier"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
@@ -29,11 +28,24 @@ android {
         versionName = flutter.versionName
     }
 
+    // TEST key shared by both apps (apps/signing/test-release.jks). Its SHA-1 is
+    // registered with Firebase so phone sign-in works. Replace it with a private
+    // key kept outside the repository before publishing on Google Play.
+    signingConfigs {
+        create("test") {
+            storeFile = file("../../../signing/test-release.jks")
+            storePassword = "albabtest"
+            keyAlias = "albab"
+            keyPassword = "albabtest"
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("test")
+        }
+        debug {
+            signingConfig = signingConfigs.getByName("test")
         }
     }
 }
