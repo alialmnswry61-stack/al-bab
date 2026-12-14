@@ -178,9 +178,9 @@ select pg_temp.check((select count(*) from couriers) = 4, 'admin sees all courie
 select pg_temp.expect_error($$select make_admin('07700000002')$$, 'permission denied');
 reset role;
 
--- Invite rewards: C1 already has 1 point (C2's approval). With a threshold of
--- 2 points, approving a second invitee (C5) turns them into 5,000 IQD, once.
-select pg_temp.check((select referral_points from couriers where id = :C1) = 1, 'point for approved invitee');
+-- Invite rewards: C1 already has 5 points (C2's approval). With a threshold of
+-- 10 points, approving a second invitee (C5) turns them into 5,000 IQD, once.
+select pg_temp.check((select referral_points from couriers where id = :C1) = 5, 'points for approved invitee');
 insert into auth.users (id, phone) values ('00000000-0000-0000-0000-0000000000c5', '9647700000007');
 \set C5 '''00000000-0000-0000-0000-0000000000c5'''
 select pg_temp.as_user(:C5);
@@ -188,7 +188,7 @@ do $$ declare u text := '00000000-0000-0000-0000-0000000000c5'; begin
   perform register_courier('مندوب مدعو', u||'/a', u||'/b', u||'/r', u||'/s', u||'/sig', true, '07700000003');
 end $$;
 select pg_temp.as_user(:A);
-select update_settings('{"referral_points_threshold": 2, "referral_reward_amount": 5000}');
+select update_settings('{"referral_points_threshold": 10, "referral_reward_amount": 5000}');
 select balance as c1_before from couriers where id = :C1 \gset
 select set_account_status('courier', :C5, 'active');
 select pg_temp.check((select balance from couriers where id = :C1) = :c1_before + 5000, 'reward added to wallet');

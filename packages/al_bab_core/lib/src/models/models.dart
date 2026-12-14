@@ -273,9 +273,9 @@ class AppSettings {
       warningsBeforeFine = (r?['warnings_before_fine'] as num?)?.toInt() ?? 4,
       fineAmount = (r?['fine_amount'] as num?)?.toInt() ?? 1000,
       referralPointsPerInvite =
-          (r?['referral_points_per_invite'] as num?)?.toInt() ?? 1,
+          (r?['referral_points_per_invite'] as num?)?.toInt() ?? 5,
       referralPointsThreshold =
-          (r?['referral_points_threshold'] as num?)?.toInt() ?? 5,
+          (r?['referral_points_threshold'] as num?)?.toInt() ?? 50,
       referralRewardAmount =
           (r?['referral_reward_amount'] as num?)?.toInt() ?? 5000,
       feeBands =

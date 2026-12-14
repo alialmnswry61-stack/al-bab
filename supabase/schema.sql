@@ -24,8 +24,8 @@ create table if not exists settings (
 );
 -- Invite rewards: points per approved invitee; every full threshold of
 -- points turns into wallet balance for the inviter.
-alter table settings add column if not exists referral_points_per_invite int not null default 1;
-alter table settings add column if not exists referral_points_threshold int not null default 5;
+alter table settings add column if not exists referral_points_per_invite int not null default 5;
+alter table settings add column if not exists referral_points_threshold int not null default 50;
 alter table settings add column if not exists referral_reward_amount int not null default 5000;
 insert into settings (id) values (1) on conflict do nothing;
 
