@@ -112,3 +112,32 @@ class AccountStatusScreen extends StatelessWidget {
     );
   }
 }
+
+/// Round photo of a person or shop from storage, with an icon when missing.
+class AlBabAvatar extends StatelessWidget {
+  const AlBabAvatar(
+    this.path, {
+    super.key,
+    this.size = 48,
+    this.icon = Icons.person,
+  });
+  final String? path;
+  final double size;
+  final IconData icon;
+
+  @override
+  Widget build(BuildContext context) {
+    return ClipOval(
+      child: SizedBox(
+        width: size,
+        height: size,
+        child: path == null
+            ? ColoredBox(
+                color: Theme.of(context).colorScheme.primaryContainer,
+                child: Icon(icon, size: size * 0.6),
+              )
+            : StorageImage(path, key: ValueKey(path), height: size),
+      ),
+    );
+  }
+}

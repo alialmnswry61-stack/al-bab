@@ -7,9 +7,49 @@ class MessagesScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    return const DefaultTabController(
+      length: 2,
+      child: Scaffold(
+        appBar: _MessagesAppBar(),
+        body: TabBarView(
+          children: [
+            _Conversations(couriers: true),
+            _Conversations(couriers: false),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _MessagesAppBar extends StatelessWidget implements PreferredSizeWidget {
+  const _MessagesAppBar();
+
+  @override
+  Size get preferredSize => const Size.fromHeight(kToolbarHeight + 48);
+
+  @override
+  Widget build(BuildContext context) {
+    return AppBar(
+      title: const Text('الرسائل'),
+      bottom: const TabBar(
+        tabs: [
+          Tab(icon: Icon(Icons.delivery_dining), text: 'رسائل المناديب'),
+          Tab(icon: Icon(Icons.store), text: 'رسائل المحلات'),
+        ],
+      ),
+    );
+  }
+}
+
+class _Conversations extends StatelessWidget {
+  const _Conversations({required this.couriers});
+  final bool couriers;
+
+  @override
+  Widget build(BuildContext context) {
     final api = AlBabApi.instance;
     return Scaffold(
-      appBar: AppBar(title: const Text('الرسائل')),
       body: StreamBuilder<List<Courier>>(
         stream: api.couriers(),
         builder: (context, cSnap) => StreamBuilder<List<Merchant>>(
@@ -21,10 +61,19 @@ class MessagesScreen extends StatelessWidget {
                 return const Center(child: CircularProgressIndicator());
               }
               final names = <String, String>{
-                for (final c in cSnap.data ?? const <Courier>[])
-                  c.id: 'المندوب ${c.name}',
-                for (final m in mSnap.data ?? const <Merchant>[])
-                  m.id: 'محل ${m.name}',
+                if (couriers)
+                  for (final c in cSnap.data ?? const <Courier>[]) c.id: c.name,
+                if (!couriers)
+                  for (final m in mSnap.data ?? const <Merchant>[])
+                    m.id: m.name,
+              };
+              final photos = <String, String?>{
+                if (couriers)
+                  for (final c in cSnap.data ?? const <Courier>[])
+                    c.id: c.avatarPath,
+                if (!couriers)
+                  for (final m in mSnap.data ?? const <Merchant>[])
+                    m.id: m.photoPath,
               };
               // Latest message and unread count per account. Accounts with
               // only automatic notices are left out.
@@ -32,6 +81,7 @@ class MessagesScreen extends StatelessWidget {
               final unread = <String, int>{};
               final talked = <String>{};
               for (final m in snap.data!) {
+                if (!names.containsKey(m.userId)) continue;
                 final prev = latest[m.userId];
                 if (prev == null ||
                     (m.createdAt ?? DateTime(0)).isAfter(
@@ -67,7 +117,10 @@ class MessagesScreen extends StatelessWidget {
                     leading: Badge(
                       isLabelVisible: n > 0,
                       label: Text('$n'),
-                      child: const CircleAvatar(child: Icon(Icons.person)),
+                      child: AlBabAvatar(
+                        photos[id],
+                        icon: couriers ? Icons.person : Icons.store,
+                      ),
                     ),
                     title: Text(
                       name,

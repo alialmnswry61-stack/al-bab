@@ -25,55 +25,16 @@ class MerchantsScreen extends StatelessWidget {
             separatorBuilder: (_, _) => const Divider(height: 1),
             itemBuilder: (context, i) {
               final m = list[i];
-              Future<void> set(String status) => runWithFeedback(
-                context,
-                () => api.rpc('set_account_status', {
-                  'p_kind': 'merchant',
-                  'p_id': m.id,
-                  'p_status': status,
-                }),
-                success: 'تم',
-              );
               return ListTile(
-                leading: SizedBox(
-                  width: 56,
-                  child: StorageImage(m.photoPath, height: 56),
+                leading: AlBabAvatar(m.photoPath, size: 52, icon: Icons.store),
+                title: Text(
+                  m.name,
+                  style: const TextStyle(fontWeight: FontWeight.bold),
                 ),
-                title: Text('${m.name} (${m.categoryLabel})'),
-                subtitle: Text(
-                  '${m.phone} • ${m.address}\n${accountStatusLabel(m.status)}',
-                ),
-                isThreeLine: true,
+                trailing: m.status == AccountStatus.active
+                    ? const Icon(Icons.chevron_left)
+                    : Chip(label: Text(accountStatusLabel(m.status))),
                 onTap: () => MerchantDetailScreen.open(context, m.id),
-                trailing: Wrap(
-                  spacing: 8,
-                  children: [
-                    if (m.status != AccountStatus.active)
-                      FilledButton(
-                        onPressed: () => set('active'),
-                        style: FilledButton.styleFrom(
-                          minimumSize: const Size(90, 40),
-                        ),
-                        child: const Text('تفعيل'),
-                      ),
-                    if (m.status == AccountStatus.pending)
-                      OutlinedButton(
-                        onPressed: () => set('rejected'),
-                        child: const Text('رفض'),
-                      ),
-                    if (m.status == AccountStatus.active)
-                      OutlinedButton(
-                        onPressed: () => set('suspended'),
-                        child: const Text('إيقاف'),
-                      ),
-                    if (m.location != null)
-                      IconButton(
-                        tooltip: 'الموقع',
-                        onPressed: () => openDirections(m.location!),
-                        icon: const Icon(Icons.location_on),
-                      ),
-                  ],
-                ),
               );
             },
           );

@@ -1,7 +1,9 @@
 package iq.albab.albab_courier
 
 import android.content.Context
+import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.net.Uri
 import android.media.AudioManager
 import android.media.ToneGenerator
 import android.os.Build
@@ -64,6 +66,11 @@ class MainActivity : FlutterActivity() {
                             }
                             result.success(null)
                         }
+                        "navigate" -> {
+                            val lat = call.argument<Double>("lat") ?: 0.0
+                            val lng = call.argument<Double>("lng") ?: 0.0
+                            result.success(navigate(call.argument<String>("app") ?: "google", lat, lng))
+                        }
                         "keepScreenOn" -> {
                             val on = call.argument<Boolean>("on") ?: false
                             Handler(Looper.getMainLooper()).post {
@@ -78,6 +85,32 @@ class MainActivity : FlutterActivity() {
                     result.error("device", e.message, null)
                 }
             }
+    }
+
+    /// Opens turn-by-turn directions in Waze, Darbuna or Google Maps. If the
+    /// app is not installed, its Play Store page opens instead.
+    private fun navigate(app: String, lat: Double, lng: Double): Boolean {
+        val (pkg, uri) = when (app) {
+            "waze" -> Pair("com.waze", "https://waze.com/ul?ll=$lat,$lng&navigate=yes")
+            "darbuna" -> Pair("iq.darbuna.app", "geo:$lat,$lng?q=$lat,$lng")
+            else -> Pair("com.google.android.apps.maps", "google.navigation:q=$lat,$lng")
+        }
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(uri)).setPackage(pkg).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            return true
+        } catch (_: ActivityNotFoundException) {
+        }
+        // Installed but does not take a location link: just open the app.
+        packageManager.getLaunchIntentForPackage(pkg)?.let {
+            startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            return false
+        }
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$pkg")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (_: ActivityNotFoundException) {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=$pkg")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+        return false
     }
 
     override fun onDestroy() {

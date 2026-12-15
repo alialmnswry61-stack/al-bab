@@ -836,6 +836,18 @@ begin
   update couriers set photo_path = p_path where id = uid;
 end $$;
 
+-- Shop settings: name and photo. Earlier orders keep the name they had.
+create or replace function update_merchant_profile(p_name text default null, p_photo_path text default null)
+returns void language plpgsql security definer set search_path = public as $$
+declare uid uuid := require_role('merchant');
+begin
+  if p_name is not null and trim(p_name) = '' then perform fail('اكتب اسم المحل'); end if;
+  if p_photo_path is not null and not storage_path_ok(p_photo_path) then perform fail('الصورة غير صحيحة'); end if;
+  update merchants set name = coalesce(left(trim(p_name), 80), name),
+    photo_path = coalesce(p_photo_path, photo_path)
+  where id = uid;
+end $$;
+
 -- Live position from the courier app (every few seconds while online). It
 -- moves the courier's dot for the administration and adds to the route
 -- trail; it does not count working hours (courier_heartbeat does).

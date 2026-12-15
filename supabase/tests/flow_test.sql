@@ -224,6 +224,12 @@ select pg_temp.expect_error($$select post_system_message('00000000-0000-0000-000
 select pg_temp.as_user(:M);
 select pg_temp.check((select count(*) from messages) = 0, 'merchant cannot read courier messages');
 
+-- Shop settings.
+select pg_temp.as_user(:M);
+select pg_temp.expect_error($$select update_merchant_profile('  ')$$, 'اكتب اسم المحل');
+select update_merchant_profile('مطعم الباب الجديد', '00000000-0000-0000-0000-00000000000b/shop_2');
+select pg_temp.check((select name from merchants where id = :M) = 'مطعم الباب الجديد', 'shop renamed');
+
 -- Profile photo.
 select pg_temp.as_user(:C1);
 select pg_temp.expect_error($$select set_courier_photo('someone-else/photo')$$, 'غير صحيحة');

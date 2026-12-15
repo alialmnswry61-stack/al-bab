@@ -1,6 +1,8 @@
 import 'package:al_bab_core/al_bab_core.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'navigate_sheet.dart';
+
 /// Steps of an accepted order: go to merchant -> pay & pick up -> deliver
 /// (or customer refused -> bring it back).
 class ActiveOrderScreen extends StatelessWidget {
@@ -129,7 +131,11 @@ class ActiveOrderScreen extends StatelessWidget {
                     const SizedBox(height: 12),
                     if (target != null && !done)
                       FilledButton.icon(
-                        onPressed: () => openDirections(target),
+                        onPressed: () => chooseNavigation(
+                          context,
+                          target,
+                          toCustomer ? 'منطقة الزبون' : o.merchantName,
+                        ),
                         icon: const Icon(Icons.navigation),
                         label: Text(
                           toCustomer

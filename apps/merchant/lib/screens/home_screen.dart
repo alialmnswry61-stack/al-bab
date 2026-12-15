@@ -1,8 +1,10 @@
 import 'package:al_bab_core/al_bab_core.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'income_screen.dart';
 import 'new_order_screen.dart';
 import 'order_screen.dart';
+import 'shop_settings_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key, required this.merchant});
@@ -19,6 +21,9 @@ class _HomeScreenState extends State<HomeScreen> {
       builder: (_) => NewOrderScreen(merchant: widget.merchant),
     ),
   );
+
+  void _go(Widget screen) =>
+      Navigator.push(context, MaterialPageRoute(builder: (_) => screen));
 
   void _messages() => Navigator.push(
     context,
@@ -40,23 +45,6 @@ class _HomeScreenState extends State<HomeScreen> {
         appBar: AppBar(
           title: Text(widget.merchant.name),
           actions: [
-            StreamBuilder<List<ChatMessage>>(
-              stream: AlBabApi.instance.messages(widget.merchant.id),
-              builder: (context, snap) {
-                final unread = (snap.data ?? const <ChatMessage>[])
-                    .where((m) => !m.fromUser && !m.readByUser)
-                    .length;
-                return IconButton(
-                  tooltip: 'المساعدة والرسائل',
-                  onPressed: _messages,
-                  icon: Badge(
-                    isLabelVisible: unread > 0,
-                    label: Text('$unread'),
-                    child: const Icon(Icons.support_agent),
-                  ),
-                );
-              },
-            ),
             IconButton(onPressed: signOut, icon: const Icon(Icons.logout)),
           ],
         ),
@@ -76,7 +64,45 @@ class _HomeScreenState extends State<HomeScreen> {
                   ],
                 ),
               ),
-              child: const AlBabLogo(size: 90),
+              child: Column(
+                children: [
+                  const AlBabLogo(size: 80),
+                  const SizedBox(height: 12),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    child: Row(
+                      children: [
+                        _Action(
+                          icon: Icons.payments,
+                          label: 'دخل اليوم',
+                          onTap: () =>
+                              _go(IncomeScreen(merchantId: widget.merchant.id)),
+                        ),
+                        StreamBuilder<List<ChatMessage>>(
+                          stream: AlBabApi.instance.messages(
+                            widget.merchant.id,
+                          ),
+                          builder: (context, snap) => _Action(
+                            icon: Icons.support_agent,
+                            label: 'الدعم والرسائل',
+                            badge: (snap.data ?? const <ChatMessage>[])
+                                .where((m) => !m.fromUser && !m.readByUser)
+                                .length,
+                            onTap: _messages,
+                          ),
+                        ),
+                        _Action(
+                          icon: Icons.settings,
+                          label: 'الإعدادات',
+                          onTap: () => _go(
+                            ShopSettingsScreen(merchantId: widget.merchant.id),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
             ),
             const TabBar(
               tabs: [
@@ -215,6 +241,49 @@ class _OrderList extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+}
+
+class _Action extends StatelessWidget {
+  const _Action({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+    this.badge = 0,
+  });
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+  final int badge;
+
+  @override
+  Widget build(BuildContext context) {
+    return Expanded(
+      child: Card(
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 4),
+            child: Column(
+              children: [
+                Badge(
+                  isLabelVisible: badge > 0,
+                  label: Text('$badge'),
+                  child: Icon(
+                    icon,
+                    size: 30,
+                    color: Theme.of(context).colorScheme.primary,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(label, textAlign: TextAlign.center),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

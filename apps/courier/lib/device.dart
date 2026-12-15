@@ -21,6 +21,22 @@ class Device {
   static Future<void> keepScreenOn(bool on) =>
       _call('keepScreenOn', {'on': on});
 
+  /// Directions to [lat],[lng] in "waze", "darbuna" or "google". Returns
+  /// false when the app could only be opened (or installed), without the
+  /// destination.
+  static Future<bool> navigate(String app, double lat, double lng) async {
+    try {
+      return await _ch.invokeMethod<bool>('navigate', {
+            'app': app,
+            'lat': lat,
+            'lng': lng,
+          }) ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   static Future<void> openSoundSettings() => _call('openSoundSettings');
 
   /// True when the phone is on silent/vibrate or the alarm volume is off, so

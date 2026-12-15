@@ -56,10 +56,10 @@ class _CourierList extends StatelessWidget {
           itemBuilder: (context, i) {
             final c = list[i];
             return ListTile(
-              leading: Icon(
-                Icons.circle,
-                size: 14,
-                color: c.online ? Colors.green : Colors.grey,
+              leading: Badge(
+                backgroundColor: c.online ? Colors.green : Colors.grey,
+                smallSize: 14,
+                child: AlBabAvatar(c.avatarPath),
               ),
               title: Text(c.name),
               subtitle: Text(
@@ -233,6 +233,32 @@ class CourierDetailScreen extends StatelessWidget {
               body: ListView(
                 padding: const EdgeInsets.all(16),
                 children: [
+                  Row(
+                    children: [
+                      AlBabAvatar(c.avatarPath, size: 96),
+                      const SizedBox(width: 16),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              c.name,
+                              style: Theme.of(context).textTheme.titleLarge,
+                            ),
+                            Text('سجّل في ${formatDateTime(c.createdAt)}'),
+                            if (c.lastSeenAt != null)
+                              Text('آخر ظهور: ${formatDateTime(c.lastSeenAt)}'),
+                          ],
+                        ),
+                      ),
+                      IconButton.filledTonal(
+                        tooltip: 'اتصال',
+                        onPressed: () => callPhone(c.phone),
+                        icon: const Icon(Icons.call),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
                   Wrap(
                     spacing: 8,
                     runSpacing: 8,
@@ -322,7 +348,9 @@ class CourierDetailScreen extends StatelessWidget {
                       _Doc('البطاقة الوطنية (وجه)', c.nationalIdFrontPath),
                       _Doc('البطاقة الوطنية (ظهر)', c.nationalIdBackPath),
                       _Doc('بطاقة السكن', c.residenceCardPath),
-                      _Doc('الصورة الشخصية', c.selfiePath),
+                      if (c.photoPath != null)
+                        _Doc('الصورة الشخصية الحالية', c.photoPath),
+                      _Doc('سيلفي التسجيل (للهوية)', c.selfiePath),
                     ],
                   ),
                   const SizedBox(height: 24),
@@ -334,6 +362,43 @@ class CourierDetailScreen extends StatelessWidget {
                   Text('وُقّع في: ${formatDateTime(c.pledgeSignedAt)}'),
                   const SizedBox(height: 8),
                   _Doc('التوقيع', c.signaturePath),
+                  const SizedBox(height: 24),
+                  Text(
+                    'طلبات المندوب',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                  StreamBuilder<List<DeliveryOrder>>(
+                    stream: api.courierOrders(id),
+                    builder: (context, os) {
+                      final orders = os.data ?? const <DeliveryOrder>[];
+                      if (orders.isEmpty) {
+                        return const Padding(
+                          padding: EdgeInsets.all(8),
+                          child: Text('لا توجد طلبات'),
+                        );
+                      }
+                      final delivered = orders
+                          .where((o) => o.status == OrderStatus.delivered)
+                          .length;
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '${orders.length} طلب، منها $delivered تم توصيلها',
+                          ),
+                          for (final o in orders.take(30))
+                            ListTile(
+                              dense: true,
+                              title: Text('${o.merchantName} ← ${o.zoneName}'),
+                              subtitle: Text(
+                                '${orderStatusLabel(o.status)} • ${formatDateTime(o.createdAt)}',
+                              ),
+                              trailing: Text(formatIqd(o.deliveryFee)),
+                            ),
+                        ],
+                      );
+                    },
+                  ),
                   const SizedBox(height: 24),
                   Text(
                     'حركات المحفظة',

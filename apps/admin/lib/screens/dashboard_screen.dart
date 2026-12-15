@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'couriers_screen.dart';
 import 'merchant_detail_screen.dart';
+import 'order_list_screen.dart';
 
 /// Today's numbers and a live map of online couriers and merchants.
 class DashboardScreen extends StatelessWidget {
@@ -31,30 +32,71 @@ class DashboardScreen extends StatelessWidget {
                             o.createdAt!.isAfter(startOfDay),
                       )
                       .toList();
+                  bool today(DeliveryOrder o) =>
+                      o.createdAt != null && o.createdAt!.isAfter(startOfDay);
                   int count(OrderStatus s) =>
                       orders.where((o) => o.status == s).length;
                   return Wrap(
                     spacing: 12,
                     runSpacing: 12,
                     children: [
-                      _Stat('طلبات اليوم', '${orders.length}'),
+                      _Stat(
+                        'طلبات اليوم',
+                        '${orders.length}',
+                        OrderListScreen(title: 'طلبات اليوم', filter: today),
+                      ),
                       _Stat(
                         'قيد التنفيذ',
                         '${orders.where((o) => o.isOpen).length}',
+                        OrderListScreen(
+                          title: 'قيد التنفيذ',
+                          filter: (o) => today(o) && o.isOpen,
+                        ),
                       ),
-                      _Stat('تم التوصيل', '${count(OrderStatus.delivered)}'),
+                      _Stat(
+                        'تم التوصيل',
+                        '${count(OrderStatus.delivered)}',
+                        OrderListScreen(
+                          title: 'تم التوصيل اليوم',
+                          filter: (o) =>
+                              today(o) && o.status == OrderStatus.delivered,
+                        ),
+                      ),
                       _Stat(
                         'مرفوضة / مرتجعة',
                         '${count(OrderStatus.refused) + count(OrderStatus.returned)}',
+                        OrderListScreen(
+                          title: 'مرفوضة / مرتجعة اليوم',
+                          filter: (o) =>
+                              today(o) &&
+                              (o.status == OrderStatus.refused ||
+                                  o.status == OrderStatus.returned),
+                        ),
                       ),
-                      _Stat('بلا مندوب', '${count(OrderStatus.no_courier)}'),
+                      _Stat(
+                        'بلا مندوب',
+                        '${count(OrderStatus.no_courier)}',
+                        OrderListScreen(
+                          title: 'بلا مندوب اليوم',
+                          filter: (o) =>
+                              today(o) && o.status == OrderStatus.no_courier,
+                        ),
+                      ),
                       _Stat(
                         'مناديب متصلون',
                         '${couriers.where((c) => c.online).length}',
+                        CourierListScreen(
+                          title: 'المناديب المتصلون',
+                          filter: (c) => c.online,
+                        ),
                       ),
                       _Stat(
                         'بانتظار الموافقة',
                         '${couriers.where((c) => c.status == AccountStatus.pending).length}',
+                        CourierListScreen(
+                          title: 'مناديب بانتظار الموافقة',
+                          filter: (c) => c.status == AccountStatus.pending,
+                        ),
                       ),
                     ],
                   );
@@ -112,22 +154,28 @@ class DashboardScreen extends StatelessWidget {
 }
 
 class _Stat extends StatelessWidget {
-  const _Stat(this.label, this.value);
+  const _Stat(this.label, this.value, this.open);
   final String label, value;
+  final Widget open;
 
   @override
   Widget build(BuildContext context) {
     return SizedBox(
       width: 160,
       child: Card(
-        child: Padding(
-          padding: const EdgeInsets.all(12),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(label),
-              Text(value, style: Theme.of(context).textTheme.headlineMedium),
-            ],
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: () =>
+              Navigator.push(context, MaterialPageRoute(builder: (_) => open)),
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(label),
+                Text(value, style: Theme.of(context).textTheme.headlineMedium),
+              ],
+            ),
           ),
         ),
       ),
