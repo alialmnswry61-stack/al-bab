@@ -3,8 +3,11 @@ import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// Business name, type, location and photo. Phone comes from the login.
+/// [initial] pre-fills the form when the admin asked for corrections.
 class RegisterMerchantScreen extends StatefulWidget {
-  const RegisterMerchantScreen({super.key});
+  const RegisterMerchantScreen({super.key, this.initial, this.onCancel});
+  final Merchant? initial;
+  final VoidCallback? onCancel;
 
   @override
   State<RegisterMerchantScreen> createState() => _RegisterMerchantScreenState();
@@ -12,10 +15,10 @@ class RegisterMerchantScreen extends StatefulWidget {
 
 class _RegisterMerchantScreenState extends State<RegisterMerchantScreen> {
   final _form = GlobalKey<FormState>();
-  final _name = TextEditingController();
-  final _address = TextEditingController();
-  String _category = 'restaurant';
-  LatLngPoint? _location;
+  late final _name = TextEditingController(text: widget.initial?.name);
+  late final _address = TextEditingController(text: widget.initial?.address);
+  late String _category = widget.initial?.category ?? 'restaurant';
+  late LatLngPoint? _location = widget.initial?.location;
   XFile? _photo;
 
   Future<void> _pickLocation() async {
@@ -38,7 +41,7 @@ class _RegisterMerchantScreenState extends State<RegisterMerchantScreen> {
       return;
     }
     await runWithFeedback(context, () async {
-      String? photoPath;
+      var photoPath = widget.initial?.photoPath;
       if (_photo != null) {
         photoPath = await uploadImage(
           await _photo!.readAsBytes(),
@@ -60,7 +63,17 @@ class _RegisterMerchantScreenState extends State<RegisterMerchantScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('تسجيل النشاط التجاري'),
+        title: Text(
+          widget.initial == null
+              ? 'تسجيل النشاط التجاري'
+              : 'تعديل معلومات المحل',
+        ),
+        leading: widget.onCancel == null
+            ? null
+            : IconButton(
+                onPressed: widget.onCancel,
+                icon: const Icon(Icons.close),
+              ),
         actions: [
           IconButton(onPressed: signOut, icon: const Icon(Icons.logout)),
         ],

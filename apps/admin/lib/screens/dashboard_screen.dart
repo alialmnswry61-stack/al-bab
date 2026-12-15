@@ -91,11 +91,11 @@ class DashboardScreen extends StatelessWidget {
                         ),
                       ),
                       _Stat(
-                        'بانتظار الموافقة',
-                        '${couriers.where((c) => c.status == AccountStatus.pending).length}',
-                        CourierListScreen(
-                          title: 'مناديب بانتظار الموافقة',
-                          filter: (c) => c.status == AccountStatus.pending,
+                        'مناديب جدد للمراجعة',
+                        '${couriers.where(needsReview).length}',
+                        const CourierListScreen(
+                          title: 'مناديب جدد للمراجعة',
+                          filter: needsReview,
                         ),
                       ),
                     ],

@@ -33,6 +33,8 @@ insert into auth.users (id, phone) values
 \set C4 '''00000000-0000-0000-0000-0000000000c4'''
 
 select make_admin('07700000001');
+-- The first part tests the manual approval flow; auto approval is tested below.
+update settings set auto_approve = false;
 insert into zones (id, name, lat, lng) values ('00000000-0000-0000-0000-0000000000f1', 'المنصور', 33.3152, 44.3366);
 
 select pg_temp.as_user(:M);
@@ -47,20 +49,20 @@ begin
   foreach u in array array['00000000-0000-0000-0000-0000000000c1','00000000-0000-0000-0000-0000000000c2',
                            '00000000-0000-0000-0000-0000000000c3','00000000-0000-0000-0000-0000000000c4'] loop
     perform pg_temp.as_user(u::uuid);
-    perform register_courier('مندوب تجربة', u||'/a', u||'/b', u||'/r', u||'/s', u||'/sig', true);
+    perform register_courier('مندوب تجربة', u||'/a', u||'/b', u||'/r', u||'/s', u||'/sig', true, p_national_id_number => right(translate(u, 'abcdef-', '123456'), 12), p_residence_card_number => 'R' || right(translate(u, 'abcdef-', '123456'), 12));
   end loop;
 end $$;
 -- Invite a friend: C2 re-submits naming C1 (by local phone format) as the inviter.
 select pg_temp.as_user(:C2);
-select pg_temp.expect_error($$select register_courier('x', '00000000-0000-0000-0000-0000000000c2/a', '00000000-0000-0000-0000-0000000000c2/b', '00000000-0000-0000-0000-0000000000c2/r', '00000000-0000-0000-0000-0000000000c2/s', '00000000-0000-0000-0000-0000000000c2/sig', true, '07799999999')$$, 'غير مسجل كمندوب');
-select pg_temp.expect_error($$select register_courier('x', '00000000-0000-0000-0000-0000000000c2/a', '00000000-0000-0000-0000-0000000000c2/b', '00000000-0000-0000-0000-0000000000c2/r', '00000000-0000-0000-0000-0000000000c2/s', '00000000-0000-0000-0000-0000000000c2/sig', true, '07700000004')$$, 'نفسك');
+select pg_temp.expect_error($$select register_courier('x', '00000000-0000-0000-0000-0000000000c2/a', '00000000-0000-0000-0000-0000000000c2/b', '00000000-0000-0000-0000-0000000000c2/r', '00000000-0000-0000-0000-0000000000c2/s', '00000000-0000-0000-0000-0000000000c2/sig', true, '07799999999', p_national_id_number => '000000000032', p_residence_card_number => 'R000000000032')$$, 'غير مسجل كمندوب');
+select pg_temp.expect_error($$select register_courier('x', '00000000-0000-0000-0000-0000000000c2/a', '00000000-0000-0000-0000-0000000000c2/b', '00000000-0000-0000-0000-0000000000c2/r', '00000000-0000-0000-0000-0000000000c2/s', '00000000-0000-0000-0000-0000000000c2/sig', true, '07700000004', p_national_id_number => '000000000032', p_residence_card_number => 'R000000000032')$$, 'نفسك');
 do $$ declare u text := '00000000-0000-0000-0000-0000000000c2'; begin
-  perform register_courier('مندوب تجربة', u||'/a', u||'/b', u||'/r', u||'/s', u||'/sig', true, '07700000003');
+  perform register_courier('مندوب تجربة', u||'/a', u||'/b', u||'/r', u||'/s', u||'/sig', true, '07700000003', p_national_id_number => right(translate(u, 'abcdef-', '123456'), 12), p_residence_card_number => 'R' || right(translate(u, 'abcdef-', '123456'), 12));
 end $$;
 select pg_temp.check((select referrer_phone from couriers where id = :C2) = '+9647700000003', 'referrer saved');
 select pg_temp.as_user(:C1);
 select pg_temp.check((select count(*) from my_invites()) = 1, 'my_invites lists invited friend');
-select pg_temp.expect_error($$select register_courier('x', 'other/a', 'x/b', 'x/r', 'x/s', 'x/sig', true)$$, 'أكمل');
+select pg_temp.expect_error($$select register_courier('x', 'other/a', 'x/b', 'x/r', 'x/s', 'x/sig', true, null, '000000000031', 'R000000000031')$$, 'أكمل');
 select pg_temp.expect_error($$select register_merchant('x', 'restaurant', '', 1, 1)$$, 'نوع حساب آخر');
 
 select pg_temp.as_user(:A);
@@ -185,7 +187,7 @@ insert into auth.users (id, phone) values ('00000000-0000-0000-0000-0000000000c5
 \set C5 '''00000000-0000-0000-0000-0000000000c5'''
 select pg_temp.as_user(:C5);
 do $$ declare u text := '00000000-0000-0000-0000-0000000000c5'; begin
-  perform register_courier('مندوب مدعو', u||'/a', u||'/b', u||'/r', u||'/s', u||'/sig', true, '07700000003');
+  perform register_courier('مندوب مدعو', u||'/a', u||'/b', u||'/r', u||'/s', u||'/sig', true, '07700000003', p_national_id_number => right(translate(u, 'abcdef-', '123456'), 12), p_residence_card_number => 'R' || right(translate(u, 'abcdef-', '123456'), 12));
 end $$;
 select pg_temp.as_user(:A);
 select update_settings('{"referral_points_threshold": 10, "referral_reward_amount": 5000}');
@@ -261,5 +263,60 @@ select pg_temp.as_user(:A);
 select pg_temp.check((select count(*) from courier_locations where courier_id = :C1) >= 1, 'trail saved');
 select pg_temp.check((select lat from couriers where id = :C1) = 33.3170, 'live position updated');
 reset role;
+
+-- Automatic sign-up checks and approval, admin review and change requests.
+update settings set auto_approve = true;
+insert into auth.users (id, phone) values
+  ('00000000-0000-0000-0000-0000000000c6', '9647700000008'),
+  ('00000000-0000-0000-0000-0000000000c7', '9647700000009'),
+  ('00000000-0000-0000-0000-0000000000d1', '9647700000010');
+\set C6 '''00000000-0000-0000-0000-0000000000c6'''
+\set C7 '''00000000-0000-0000-0000-0000000000c7'''
+\set M2 '''00000000-0000-0000-0000-0000000000d1'''
+select pg_temp.as_user(:C6);
+create or replace function pg_temp.reg(u text, nid text, rid text, hashes text[], ref text default null) returns text
+language sql as $$ select register_courier('مندوب جديد', u||'/a', u||'/b', u||'/r', u||'/s', u||'/sig', true, ref,
+                                           nid, rid, hashes) $$;
+select pg_temp.expect_error($$select pg_temp.reg('00000000-0000-0000-0000-0000000000c6', '1234', 'R1', '{}')$$, '12 رقماً');
+select pg_temp.expect_error($$select pg_temp.reg('00000000-0000-0000-0000-0000000000c6', '000000000031', 'Z9999', '{}')$$, 'البطاقة الوطنية هذا مستخدم');
+select pg_temp.expect_error($$select pg_temp.reg('00000000-0000-0000-0000-0000000000c6', '199900000001', 'R000000000031', '{}')$$, 'السكن هذا مستخدم');
+select pg_temp.check(pg_temp.reg('00000000-0000-0000-0000-0000000000c6', '١٩٩٩ ٠٠٠٠ ٠٠٠١', 'z-555',
+  array[repeat('a', 64), repeat('b', 64)]) = 'active', 'auto approved');
+select pg_temp.check((select national_id_number from couriers where id = :C6) = '199900000001', 'arabic digits normalized');
+select pg_temp.check((select not reviewed and status = 'active' from couriers where id = :C6), 'active but not reviewed');
+select pg_temp.check((select count(*) from messages where user_id = :C6 and body like '%تم تفعيل حسابك%') = 1, 'welcome notice');
+select pg_temp.as_user(:C7);
+select pg_temp.expect_error($$select pg_temp.reg('00000000-0000-0000-0000-0000000000c7', '199900000002', 'Z556', array[repeat('b', 64)])$$, 'صورة المستمسك هذه مستخدمة');
+select pg_temp.expect_error($$select pg_temp.reg('00000000-0000-0000-0000-0000000000c7', '199900000002', 'Z556', array[repeat('c', 64), repeat('c', 64)])$$, 'نفس الصورة');
+select pg_temp.check(pg_temp.reg('00000000-0000-0000-0000-0000000000c7', '199900000002', 'Z556', '{}', '07700000003') = 'active', 'invitee auto approved');
+select pg_temp.as_user(:A);
+select referral_points as c1_points from couriers where id = :C1 \gset
+select pg_temp.check((select referral_points from couriers where id = :C1) = :c1_points, 'no invite points before review');
+select mark_account_reviewed('courier', :C7);
+select pg_temp.check((select referral_points from couriers where id = :C1) = :c1_points + 5, 'invite points after review');
+select pg_temp.check((select reviewed from couriers where id = :C7), 'marked reviewed');
+-- Change request: account paused until the courier sends the information again.
+select pg_temp.expect_error($$select request_account_changes('courier', '00000000-0000-0000-0000-0000000000c6', '  ')$$, 'اكتب');
+select request_account_changes('courier', :C6, 'صورة بطاقة السكن غير واضحة');
+select pg_temp.check((select status = 'needs_changes' and status_note like '%غير واضحة%' and not online from couriers where id = :C6), 'needs changes');
+select pg_temp.check((select count(*) from messages where user_id = :C6 and body like 'طلبت الإدارة تعديل%') = 1, 'change request notice');
+select pg_temp.as_user(:C6);
+select pg_temp.check(pg_temp.reg('00000000-0000-0000-0000-0000000000c6', '199900000001', 'Z555', array[repeat('a', 64)]) = 'active', 're-sent with own numbers');
+select pg_temp.check((select not reviewed and status_note = '' from couriers where id = :C6), 'back in review queue');
+-- Shops.
+select pg_temp.as_user(:M2);
+select pg_temp.check(register_merchant('محل جديد', 'market', '', 32.0, 44.3) = 'active', 'shop auto approved');
+select pg_temp.as_user(:A);
+select request_account_changes('merchant', :M2, 'أرسل صورة المحل');
+select pg_temp.as_user(:M2);
+select pg_temp.check((select status from merchants where id = :M2) = 'needs_changes', 'shop needs changes');
+select pg_temp.check(register_merchant('محل جديد', 'market', '', 32.0, 44.3, '00000000-0000-0000-0000-0000000000d1/shop') = 'active', 'shop re-sent');
+select pg_temp.as_user(:A);
+select update_settings('{"auto_approve": false}');
+select pg_temp.as_user(:M2);
+select pg_temp.expect_error($$select register_merchant('محل جديد', 'market', '', 32.0, 44.3)$$, 'مسجل مسبقاً');
+insert into auth.users (id, phone) values ('00000000-0000-0000-0000-0000000000d2', '9647700000011');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000d2');
+select pg_temp.check(register_merchant('محل ثاني', 'market', '', 32.0, 44.3) = 'pending', 'manual approval when auto is off');
 
 \echo 'ALL DATABASE TESTS PASSED'

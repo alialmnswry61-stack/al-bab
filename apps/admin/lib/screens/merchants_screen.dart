@@ -18,7 +18,11 @@ class MerchantsScreen extends StatelessWidget {
             return const Center(child: CircularProgressIndicator());
           }
           final list = [...snap.data!]
-            ..sort((a, b) => a.status.index.compareTo(b.status.index));
+            ..sort((a, b) {
+              // New (not yet reviewed) shops first.
+              if (a.reviewed != b.reviewed) return a.reviewed ? 1 : -1;
+              return a.status.index.compareTo(b.status.index);
+            });
           if (list.isEmpty) return const Center(child: Text('لا يوجد'));
           return ListView.separated(
             itemCount: list.length,
@@ -31,7 +35,9 @@ class MerchantsScreen extends StatelessWidget {
                   m.name,
                   style: const TextStyle(fontWeight: FontWeight.bold),
                 ),
-                trailing: m.status == AccountStatus.active
+                trailing: !m.reviewed
+                    ? const Chip(label: Text('جديد'))
+                    : m.status == AccountStatus.active
                     ? const Icon(Icons.chevron_left)
                     : Chip(label: Text(accountStatusLabel(m.status))),
                 onTap: () => MerchantDetailScreen.open(context, m.id),

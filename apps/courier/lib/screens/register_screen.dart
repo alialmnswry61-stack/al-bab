@@ -1,15 +1,18 @@
-import 'dart:typed_data';
-
 import 'package:al_bab_core/al_bab_core.dart';
+import 'package:crypto/crypto.dart';
+import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:signature/signature.dart';
 
 /// Courier sign-up: name, national ID (both sides), residence card, selfie,
-/// then the pledge with a hand-drawn signature.
+/// then the pledge with a hand-drawn signature. [initial] pre-fills the form
+/// when the admin asked the courier to correct their information.
 class RegisterCourierScreen extends StatefulWidget {
-  const RegisterCourierScreen({super.key});
+  const RegisterCourierScreen({super.key, this.initial, this.onCancel});
+  final Courier? initial;
+  final VoidCallback? onCancel;
 
   @override
   State<RegisterCourierScreen> createState() => _RegisterCourierScreenState();
@@ -22,8 +25,14 @@ const courierPledge =
 
 class _RegisterCourierScreenState extends State<RegisterCourierScreen> {
   int _step = 0;
-  final _name = TextEditingController();
+  late final _name = TextEditingController(text: widget.initial?.name);
   final _referrer = TextEditingController();
+  late final _nationalId = TextEditingController(
+    text: widget.initial?.nationalIdNumber,
+  );
+  late final _residenceCard = TextEditingController(
+    text: widget.initial?.residenceCardNumber,
+  );
   final Map<String, Uint8List> _photos = {};
   bool _pledgeAccepted = false;
   final _signature = SignatureController(
@@ -71,6 +80,12 @@ class _RegisterCourierScreenState extends State<RegisterCourierScreen> {
         'signature',
         contentType: 'image/png',
       );
+      // Fingerprints of the card photos: the same photo can't be used for
+      // two accounts.
+      final hashes = [
+        for (final k in ['nationalIdFront', 'nationalIdBack', 'residenceCard'])
+          sha256.convert(_photos[k]!).toString(),
+      ];
       await AlBabApi.instance.rpc('register_courier', {
         'p_name': _name.text.trim(),
         'p_national_id_front_path': paths['nationalIdFront'],
@@ -80,6 +95,9 @@ class _RegisterCourierScreenState extends State<RegisterCourierScreen> {
         'p_signature_path': signaturePath,
         'p_pledge_accepted': true,
         'p_referrer_phone': _referrer.text.trim(),
+        'p_national_id_number': _nationalId.text.trim(),
+        'p_residence_card_number': _residenceCard.text.trim(),
+        'p_doc_hashes': hashes,
       });
     });
   }
@@ -89,8 +107,14 @@ class _RegisterCourierScreenState extends State<RegisterCourierScreen> {
         _name.text.trim().split(' ').where((p) => p.isNotEmpty).length < 3) {
       return _snack('اكتب الاسم الثلاثي');
     }
-    if (_step == 1 && _photos.length < _docs.length) {
-      return _snack('أكمل كل الصور');
+    if (_step == 1) {
+      if (_nationalId.text.trim().length != 12) {
+        return _snack('رقم البطاقة الوطنية يتكون من 12 رقماً');
+      }
+      if (_residenceCard.text.trim().length < 4) {
+        return _snack('اكتب رقم بطاقة السكن');
+      }
+      if (_photos.length < _docs.length) return _snack('أكمل كل الصور');
     }
     if (_step == 2) {
       _submit();
@@ -107,7 +131,15 @@ class _RegisterCourierScreenState extends State<RegisterCourierScreen> {
         '';
     return Scaffold(
       appBar: AppBar(
-        title: const Text('تسجيل مندوب جديد'),
+        title: Text(
+          widget.initial == null ? 'تسجيل مندوب جديد' : 'تعديل معلوماتي',
+        ),
+        leading: widget.onCancel == null
+            ? null
+            : IconButton(
+                onPressed: widget.onCancel,
+                icon: const Icon(Icons.close),
+              ),
         actions: [
           IconButton(onPressed: signOut, icon: const Icon(Icons.logout)),
         ],
@@ -167,6 +199,25 @@ class _RegisterCourierScreenState extends State<RegisterCourierScreen> {
             isActive: _step >= 1,
             content: Column(
               children: [
+                TextField(
+                  controller: _nationalId,
+                  keyboardType: TextInputType.number,
+                  maxLength: 12,
+                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  decoration: const InputDecoration(
+                    labelText: 'رقم البطاقة الوطنية (12 رقماً)',
+                    prefixIcon: Icon(Icons.badge),
+                  ),
+                ),
+                TextField(
+                  controller: _residenceCard,
+                  maxLength: 20,
+                  decoration: const InputDecoration(
+                    labelText: 'رقم بطاقة السكن',
+                    prefixIcon: Icon(Icons.home_work),
+                  ),
+                ),
+                const SizedBox(height: 4),
                 for (final e in _docs.entries)
                   Card(
                     child: ListTile(

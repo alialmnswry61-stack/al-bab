@@ -59,6 +59,7 @@ class AuthGate extends StatelessWidget {
             if (account == null) return const RegisterCourierScreen();
             return switch (account.status) {
               AccountStatus.active => HomeScreen(courier: account),
+              AccountStatus.needs_changes => FixInfoScreen(courier: account),
               AccountStatus.pending => const AccountStatusScreen(
                 title: 'طلبك قيد المراجعة',
                 message:
@@ -74,6 +75,78 @@ class AuthGate extends StatelessWidget {
           },
         );
       },
+    );
+  }
+}
+
+/// The admin asked the courier to correct their information: shows the note
+/// and lets them send the sign-up form again.
+class FixInfoScreen extends StatefulWidget {
+  const FixInfoScreen({super.key, required this.courier});
+  final Courier courier;
+
+  @override
+  State<FixInfoScreen> createState() => _FixInfoScreenState();
+}
+
+class _FixInfoScreenState extends State<FixInfoScreen> {
+  bool _editing = false;
+
+  @override
+  Widget build(BuildContext context) {
+    if (_editing) {
+      return RegisterCourierScreen(
+        initial: widget.courier,
+        onCancel: () => setState(() => _editing = false),
+      );
+    }
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('مطلوب تعديل معلوماتك'),
+        actions: [
+          IconButton(onPressed: signOut, icon: const Icon(Icons.logout)),
+        ],
+      ),
+      body: ListView(
+        padding: const EdgeInsets.all(24),
+        children: [
+          const Icon(Icons.edit_document, size: 72, color: Colors.orange),
+          const SizedBox(height: 16),
+          const Text(
+            'راجعت الإدارة معلوماتك وطلبت التعديل التالي:',
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: 12),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Text(
+                widget.courier.statusNote,
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+            ),
+          ),
+          const SizedBox(height: 24),
+          FilledButton.icon(
+            onPressed: () => setState(() => _editing = true),
+            style: FilledButton.styleFrom(minimumSize: const Size(0, 52)),
+            icon: const Icon(Icons.edit),
+            label: const Text('تعديل معلوماتي وإرسالها'),
+          ),
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) =>
+                    ChatScreen(userId: widget.courier.id, title: 'الدعم'),
+              ),
+            ),
+            icon: const Icon(Icons.support_agent),
+            label: const Text('مراسلة الإدارة'),
+          ),
+        ],
+      ),
     );
   }
 }

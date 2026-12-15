@@ -16,7 +16,7 @@ class CouriersScreen extends StatelessWidget {
           title: const Text('المناديب'),
           bottom: const TabBar(
             tabs: [
-              Tab(text: 'بانتظار الموافقة'),
+              Tab(text: 'جدد وللمراجعة'),
               Tab(text: 'المفعّلون'),
               Tab(text: 'الموقوفون والمرفوضون'),
             ],
@@ -24,9 +24,9 @@ class CouriersScreen extends StatelessWidget {
         ),
         body: const TabBarView(
           children: [
-            _CourierList(statuses: ['pending']),
-            _CourierList(statuses: ['active']),
-            _CourierList(statuses: ['suspended', 'rejected']),
+            _CourierList(filter: needsReview),
+            _CourierList(filter: _active),
+            _CourierList(filter: _stopped),
           ],
         ),
       ),
@@ -34,9 +34,19 @@ class CouriersScreen extends StatelessWidget {
   }
 }
 
+/// New signups the admin hasn't looked at yet, and accounts waiting for
+/// approval or for the corrections the admin asked for.
+bool needsReview(Courier c) =>
+    !c.reviewed ||
+    c.status == AccountStatus.pending ||
+    c.status == AccountStatus.needs_changes;
+bool _active(Courier c) => c.status == AccountStatus.active;
+bool _stopped(Courier c) =>
+    c.status == AccountStatus.suspended || c.status == AccountStatus.rejected;
+
 class _CourierList extends StatelessWidget {
-  const _CourierList({required this.statuses});
-  final List<String> statuses;
+  const _CourierList({required this.filter});
+  final bool Function(Courier) filter;
 
   @override
   Widget build(BuildContext context) {
@@ -46,9 +56,8 @@ class _CourierList extends StatelessWidget {
         if (!snap.hasData) {
           return const Center(child: CircularProgressIndicator());
         }
-        final list =
-            snap.data!.where((c) => statuses.contains(c.status.name)).toList()
-              ..sort((a, b) => a.name.compareTo(b.name));
+        final list = snap.data!.where(filter).toList()
+          ..sort((a, b) => a.name.compareTo(b.name));
         if (list.isEmpty) return const Center(child: Text('لا يوجد'));
         return ListView.separated(
           itemCount: list.length,
@@ -67,7 +76,11 @@ class _CourierList extends StatelessWidget {
                 '${c.referrerName == null ? '' : ' • مدعو من ${c.referrerName}'}',
                 textDirection: TextDirection.rtl,
               ),
-              trailing: Text(formatIqd(c.balance)),
+              trailing: !c.reviewed
+                  ? const Chip(label: Text('جديد'))
+                  : c.status == AccountStatus.active
+                  ? Text(formatIqd(c.balance))
+                  : Chip(label: Text(accountStatusLabel(c.status))),
               onTap: () => Navigator.push(
                 context,
                 MaterialPageRoute(
@@ -96,6 +109,15 @@ class CourierDetailScreen extends StatelessWidget {
         }),
         success: 'تم',
       );
+
+  Future<void> _markReviewed(BuildContext context) => runWithFeedback(
+    context,
+    () => AlBabApi.instance.rpc('mark_account_reviewed', {
+      'p_kind': 'courier',
+      'p_id': id,
+    }),
+    success: 'تم تسجيل المراجعة',
+  );
 
   Future<void> _topUp(BuildContext context, AppSettings settings) async {
     final amount = TextEditingController(text: '${settings.minTopUp}');
@@ -264,6 +286,23 @@ class CourierDetailScreen extends StatelessWidget {
                     runSpacing: 8,
                     children: [
                       Chip(label: Text(accountStatusLabel(c.status))),
+                      if (!c.reviewed)
+                        const Chip(
+                          avatar: Icon(Icons.fiber_new, size: 18),
+                          label: Text('لم تتم مراجعته بعد'),
+                        ),
+                      Chip(
+                        avatar: const Icon(Icons.badge, size: 18),
+                        label: Text(
+                          'البطاقة الوطنية: ${c.nationalIdNumber ?? '-'}',
+                        ),
+                      ),
+                      Chip(
+                        avatar: const Icon(Icons.home_work, size: 18),
+                        label: Text(
+                          'بطاقة السكن: ${c.residenceCardNumber ?? '-'}',
+                        ),
+                      ),
                       Chip(label: Text('الرصيد: ${formatIqd(c.balance)}')),
                       Chip(label: Text(c.online ? 'متصل' : 'غير متصل')),
                       Chip(label: Text('إنذارات الأسبوع: ${c.weeklyWarnings}')),
@@ -281,6 +320,15 @@ class CourierDetailScreen extends StatelessWidget {
                       Chip(label: Text('نقاط الدعوة: ${c.referralPoints}')),
                     ],
                   ),
+                  if (c.status == AccountStatus.needs_changes)
+                    Card(
+                      color: Colors.orange.shade50,
+                      child: ListTile(
+                        leading: const Icon(Icons.edit_note),
+                        title: const Text('طلبت منه التعديل:'),
+                        subtitle: Text(c.statusNote),
+                      ),
+                    ),
                   _InvitedBy(courierId: c.id),
                   const SizedBox(height: 12),
                   _LiveRoute(courier: c),
@@ -306,6 +354,24 @@ class CourierDetailScreen extends StatelessWidget {
                     spacing: 8,
                     runSpacing: 8,
                     children: [
+                      if (!c.reviewed)
+                        FilledButton.icon(
+                          onPressed: () => _markReviewed(context),
+                          style: FilledButton.styleFrom(
+                            backgroundColor: Colors.green.shade700,
+                            minimumSize: const Size(140, 44),
+                          ),
+                          icon: const Icon(Icons.verified),
+                          label: const Text('تمت المراجعة، كل شيء صحيح'),
+                        ),
+                      if (c.status == AccountStatus.active ||
+                          c.status == AccountStatus.pending)
+                        OutlinedButton.icon(
+                          onPressed: () =>
+                              requestChanges(context, 'courier', c.id),
+                          icon: const Icon(Icons.edit_note),
+                          label: const Text('طلب تعديل'),
+                        ),
                       if (c.status != AccountStatus.active)
                         FilledButton(
                           onPressed: () => _setStatus(context, 'active'),
@@ -314,7 +380,9 @@ class CourierDetailScreen extends StatelessWidget {
                           ),
                           child: const Text('تفعيل'),
                         ),
-                      if (c.status == AccountStatus.pending)
+                      if (c.status == AccountStatus.pending ||
+                          c.status == AccountStatus.needs_changes ||
+                          !c.reviewed)
                         OutlinedButton(
                           onPressed: () => _setStatus(context, 'rejected'),
                           child: const Text('رفض'),
@@ -574,4 +642,49 @@ class _LiveRouteState extends State<_LiveRoute> {
       ],
     );
   }
+}
+
+/// Asks a courier or shop to correct their information (with a note that
+/// they see in their app). Their account is paused until they send it again.
+Future<void> requestChanges(
+  BuildContext context,
+  String kind,
+  String id,
+) async {
+  final note = TextEditingController();
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (c) => AlertDialog(
+      title: const Text('طلب تعديل المعلومات'),
+      content: TextField(
+        controller: note,
+        autofocus: true,
+        maxLines: 3,
+        decoration: const InputDecoration(
+          labelText: 'ما المطلوب تعديله؟',
+          hintText: 'مثلاً: صورة بطاقة السكن غير واضحة، أعد تصويرها',
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(c, false),
+          child: const Text('إلغاء'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(c, true),
+          child: const Text('إرسال'),
+        ),
+      ],
+    ),
+  );
+  if (ok != true || !context.mounted) return;
+  await runWithFeedback(
+    context,
+    () => AlBabApi.instance.rpc('request_account_changes', {
+      'p_kind': kind,
+      'p_id': id,
+      'p_note': note.text.trim(),
+    }),
+    success: 'تم إرسال طلب التعديل',
+  );
 }

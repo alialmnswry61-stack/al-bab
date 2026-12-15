@@ -83,13 +83,22 @@ class AdminAlerts extends ChangeNotifier {
     for (final c in list) {
       _courierNames[c.id] = c.name;
     }
+    // New joiners (activated automatically) and re-sent information wait
+    // for the admin's review.
+    final byId = {for (final c in list) c.id: c};
     final pending = {
       for (final c in list)
-        if (c.status == AccountStatus.pending) c.id,
+        if (!c.reviewed || c.status == AccountStatus.pending) c.id,
     };
     if (_pendingCourierIds != null) {
       for (final id in pending.difference(_pendingCourierIds!)) {
-        _alert('طلب تسجيل مندوب جديد', '${_courierNames[id]} بانتظار الموافقة');
+        final active = byId[id]?.status == AccountStatus.active;
+        _alert(
+          active ? 'انضم مندوب جديد' : 'طلب تسجيل مندوب جديد',
+          active
+              ? '${_courierNames[id]} انضم إلى QWK. راجع معلوماته ومستمسكاته'
+              : '${_courierNames[id]} بانتظار الموافقة',
+        );
       }
     }
     _pendingCourierIds = pending;
@@ -101,13 +110,20 @@ class AdminAlerts extends ChangeNotifier {
     for (final m in list) {
       _merchantNames[m.id] = m.name;
     }
+    final byId = {for (final m in list) m.id: m};
     final pending = {
       for (final m in list)
-        if (m.status == AccountStatus.pending) m.id,
+        if (!m.reviewed || m.status == AccountStatus.pending) m.id,
     };
     if (_pendingMerchantIds != null) {
       for (final id in pending.difference(_pendingMerchantIds!)) {
-        _alert('طلب تسجيل محل جديد', '${_merchantNames[id]} بانتظار الموافقة');
+        final active = byId[id]?.status == AccountStatus.active;
+        _alert(
+          active ? 'انضم محل جديد' : 'طلب تسجيل محل جديد',
+          active
+              ? '${_merchantNames[id]} انضم إلى QWK. راجع معلوماته'
+              : '${_merchantNames[id]} بانتظار الموافقة',
+        );
       }
     }
     _pendingMerchantIds = pending;

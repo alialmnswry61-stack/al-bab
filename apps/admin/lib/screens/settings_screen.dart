@@ -68,6 +68,7 @@ class _SettingsFormState extends State<_SettingsForm> {
     text: widget.settings.zainCashNumber,
   );
   late final _qi = TextEditingController(text: widget.settings.qiCardNumber);
+  late bool _autoApprove = widget.settings.autoApprove;
   late final _bands = [
     for (final b in widget.settings.feeBands) (_c(b.maxKm), _c(b.fee)),
   ];
@@ -81,6 +82,7 @@ class _SettingsFormState extends State<_SettingsForm> {
         e.key: int.tryParse(e.value.$2.text.trim()) ?? -1,
       'zain_cash_number': _zain.text.trim(),
       'qi_card_number': _qi.text.trim(),
+      'auto_approve': _autoApprove,
       'fee_bands': [
         for (final b in _bands)
           if (b.$1.text.trim().isNotEmpty)
@@ -104,6 +106,18 @@ class _SettingsFormState extends State<_SettingsForm> {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          Card(
+            child: SwitchListTile(
+              value: _autoApprove,
+              onChanged: (v) => setState(() => _autoApprove = v),
+              title: const Text('تفعيل المناديب والمحلات الجدد تلقائياً'),
+              subtitle: const Text(
+                'بعد التدقيق التلقائي (أرقام البطاقات غير مكررة والصور غير مستخدمة)، '
+                'ويصلك إشعار لتراجعهم لاحقاً. عند الإيقاف ينتظرون موافقتك.',
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
           for (final e in _fields.values)
             Padding(
               padding: const EdgeInsets.only(bottom: 12),

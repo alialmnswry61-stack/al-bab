@@ -61,6 +61,7 @@ class AuthGate extends StatelessWidget {
             if (account == null) return const RegisterMerchantScreen();
             return switch (account.status) {
               AccountStatus.active => HomeScreen(merchant: account),
+              AccountStatus.needs_changes => FixInfoScreen(merchant: account),
               AccountStatus.pending => const AccountStatusScreen(
                 title: 'حسابك قيد المراجعة',
                 message: 'سيتم تفعيل حسابك بعد موافقة الإدارة.',
@@ -75,6 +76,78 @@ class AuthGate extends StatelessWidget {
           },
         );
       },
+    );
+  }
+}
+
+/// The admin asked the shop to correct its information: shows the note and
+/// lets the owner send the form again.
+class FixInfoScreen extends StatefulWidget {
+  const FixInfoScreen({super.key, required this.merchant});
+  final Merchant merchant;
+
+  @override
+  State<FixInfoScreen> createState() => _FixInfoScreenState();
+}
+
+class _FixInfoScreenState extends State<FixInfoScreen> {
+  bool _editing = false;
+
+  @override
+  Widget build(BuildContext context) {
+    if (_editing) {
+      return RegisterMerchantScreen(
+        initial: widget.merchant,
+        onCancel: () => setState(() => _editing = false),
+      );
+    }
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('مطلوب تعديل معلومات المحل'),
+        actions: [
+          IconButton(onPressed: signOut, icon: const Icon(Icons.logout)),
+        ],
+      ),
+      body: ListView(
+        padding: const EdgeInsets.all(24),
+        children: [
+          const Icon(Icons.edit_document, size: 72, color: Colors.orange),
+          const SizedBox(height: 16),
+          const Text(
+            'راجعت الإدارة معلومات محلك وطلبت التعديل التالي:',
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: 12),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Text(
+                widget.merchant.statusNote,
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+            ),
+          ),
+          const SizedBox(height: 24),
+          FilledButton.icon(
+            onPressed: () => setState(() => _editing = true),
+            style: FilledButton.styleFrom(minimumSize: const Size(0, 52)),
+            icon: const Icon(Icons.edit),
+            label: const Text('تعديل المعلومات وإرسالها'),
+          ),
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) =>
+                    ChatScreen(userId: widget.merchant.id, title: 'الدعم'),
+              ),
+            ),
+            icon: const Icon(Icons.support_agent),
+            label: const Text('مراسلة الإدارة'),
+          ),
+        ],
+      ),
     );
   }
 }

@@ -19,7 +19,8 @@ DateTime? _ts(Object? v) =>
     v is String ? DateTime.tryParse(v)?.toLocal() : null;
 int _int(Object? v) => (v as num?)?.toInt() ?? 0;
 
-enum AccountStatus { pending, active, suspended, rejected }
+/// needs_changes = the admin asked the account to correct its information.
+enum AccountStatus { pending, active, suspended, rejected, needs_changes }
 
 AccountStatus _status(Object? v) => AccountStatus.values.firstWhere(
   (s) => s.name == v,
@@ -42,6 +43,7 @@ String accountStatusLabel(AccountStatus s) => switch (s) {
   AccountStatus.active => 'مفعّل',
   AccountStatus.suspended => 'موقوف',
   AccountStatus.rejected => 'مرفوض',
+  AccountStatus.needs_changes => 'مطلوب تعديل',
 };
 
 const merchantCategories = {
@@ -63,7 +65,15 @@ class Merchant {
       location = LatLngPoint.of(r),
       photoPath = r['photo_path'],
       status = _status(r['status']),
+      statusNote = r['status_note'] ?? '',
+      reviewed = r['reviewed'] != false,
       createdAt = _ts(r['created_at']);
+
+  /// The admin's note, for example what to correct.
+  final String statusNote;
+
+  /// False until the admin has looked at a new (or re-sent) signup.
+  final bool reviewed;
 
   final String id, name, category, phone, address;
   final LatLngPoint? location;
@@ -99,7 +109,18 @@ class Courier {
       referrerPhone = r['referrer_phone'],
       referralPoints = _int(r['referral_points']),
       locationAt = _ts(r['location_at']),
+      statusNote = r['status_note'] ?? '',
+      reviewed = r['reviewed'] != false,
+      nationalIdNumber = r['national_id_number'],
+      residenceCardNumber = r['residence_card_number'],
       photoPath = r['photo_path'];
+
+  /// The admin's note, for example what to correct.
+  final String statusNote;
+
+  /// False until the admin has looked at a new (or re-sent) signup.
+  final bool reviewed;
+  final String? nationalIdNumber, residenceCardNumber;
 
   /// Profile photo chosen by the courier (null = the signup selfie).
   final String? photoPath;
@@ -289,6 +310,7 @@ class AppSettings {
           (r?['referral_reward_amount'] as num?)?.toInt() ?? 5000,
       zainCashNumber = r?['zain_cash_number'] ?? '07808799567',
       qiCardNumber = r?['qi_card_number'] ?? '07808799567',
+      autoApprove = r?['auto_approve'] != false,
       feeBands =
           ((r?['fee_bands'] as List?) ??
                   const [
@@ -314,6 +336,9 @@ class AppSettings {
       referralPointsPerInvite,
       referralPointsThreshold,
       referralRewardAmount;
+
+  /// New couriers and shops are activated right after the automatic checks.
+  final bool autoApprove;
 
   /// Numbers couriers send top-up money to.
   final String zainCashNumber, qiCardNumber;

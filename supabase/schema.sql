@@ -30,6 +30,9 @@ alter table settings add column if not exists referral_reward_amount int not nul
 -- Where couriers send top-up money (shown in the courier app).
 alter table settings add column if not exists zain_cash_number text not null default '07808799567';
 alter table settings add column if not exists qi_card_number text not null default '07808799567';
+-- New couriers and shops are activated as soon as the automatic checks pass;
+-- the admin reviews them afterwards. Off = wait for the admin as before.
+alter table settings add column if not exists auto_approve boolean not null default true;
 insert into settings (id) values (1) on conflict do nothing;
 
 -- ---------- Accounts ----------
@@ -85,6 +88,28 @@ alter table couriers add column if not exists referrer_name text;
 alter table couriers add column if not exists referrer_phone text;
 alter table couriers add column if not exists referral_points int not null default 0;
 alter table couriers add column if not exists referral_rewarded boolean not null default false; -- inviter already got points for this courier
+
+-- Sign-up checks and the admin's later review.
+--   needs_changes = the admin asked the account to fix its information.
+--   reviewed = false until the admin has looked at a new (or re-sent) signup.
+alter table couriers add column if not exists national_id_number text;
+alter table couriers add column if not exists residence_card_number text;
+alter table couriers add column if not exists doc_hashes text[] not null default '{}'; -- sha256 of the document photos
+alter table couriers add column if not exists reviewed boolean not null default true;
+alter table couriers add column if not exists reviewed_at timestamptz;
+alter table merchants add column if not exists reviewed boolean not null default true;
+alter table merchants add column if not exists reviewed_at timestamptz;
+alter table couriers drop constraint if exists couriers_status_check;
+alter table couriers add constraint couriers_status_check
+  check (status in ('pending', 'active', 'suspended', 'rejected', 'needs_changes'));
+alter table merchants drop constraint if exists merchants_status_check;
+alter table merchants add constraint merchants_status_check
+  check (status in ('pending', 'active', 'suspended', 'rejected', 'needs_changes'));
+-- One account per national ID card and per residence card.
+create unique index if not exists couriers_national_id_number_key on couriers (national_id_number)
+  where national_id_number is not null;
+create unique index if not exists couriers_residence_card_number_key on couriers (residence_card_number)
+  where residence_card_number is not null;
 
 create table if not exists zones (
   id uuid primary key default gen_random_uuid(),
@@ -310,14 +335,16 @@ create or replace function register_merchant(p_name text, p_category text, p_add
                                              p_lat double precision, p_lng double precision,
                                              p_photo_path text default null)
 returns text language plpgsql security definer set search_path = public as $$
-declare uid uuid := auth.uid(); existing text;
+declare uid uuid := auth.uid(); existing text; st text;
 begin
   if uid is null then perform fail('يجب تسجيل الدخول'); end if;
   if exists (select 1 from profiles where id = uid and role <> 'merchant') then
     perform fail('هذا الرقم مسجل بنوع حساب آخر');
   end if;
   select status into existing from merchants where id = uid;
-  if existing is not null and existing <> 'pending' then perform fail('الحساب مسجل مسبقاً'); end if;
+  if existing is not null and existing not in ('pending', 'needs_changes') then
+    perform fail('الحساب مسجل مسبقاً');
+  end if;
   if coalesce(trim(p_name), '') = '' then perform fail('اكتب اسم النشاط'); end if;
   if p_category not in ('restaurant', 'boutique', 'stationery', 'pharmacy', 'market', 'other') then
     perform fail('نوع النشاط غير صحيح');
@@ -326,12 +353,19 @@ begin
   if p_photo_path is not null and not storage_path_ok(p_photo_path) then perform fail('الصورة غير صحيحة'); end if;
 
   insert into profiles (id, role) values (uid, 'merchant') on conflict (id) do nothing;
-  insert into merchants (id, name, category, phone, address, lat, lng, photo_path)
+  select case when auto_approve then 'active' else 'pending' end into st from settings where id = 1;
+  insert into merchants (id, name, category, phone, address, lat, lng, photo_path, status, status_note,
+                         reviewed, approved_at)
   values (uid, left(trim(p_name), 80), p_category, account_phone(), left(coalesce(p_address, ''), 200),
-          p_lat, p_lng, p_photo_path)
+          p_lat, p_lng, p_photo_path, st, '', false, case when st = 'active' then now() end)
   on conflict (id) do update set name = excluded.name, category = excluded.category,
-    address = excluded.address, lat = excluded.lat, lng = excluded.lng, photo_path = excluded.photo_path;
-  return 'pending';
+    address = excluded.address, lat = excluded.lat, lng = excluded.lng, photo_path = excluded.photo_path,
+    status = excluded.status, status_note = '', reviewed = false,
+    approved_at = coalesce(merchants.approved_at, excluded.approved_at);
+  if st = 'active' then
+    perform post_system_message(uid, 'أهلاً بك في QWK! تم تفعيل حسابك ويمكنك طلب مندوب الآن. ستراجع الإدارة معلوماتك لاحقاً.');
+  end if;
+  return st;
 end $$;
 
 create or replace function courier_pledge() returns text language sql immutable as $$
@@ -339,27 +373,63 @@ create or replace function courier_pledge() returns text language sql immutable 
 $$;
 
 drop function if exists register_courier(text, text, text, text, text, text, boolean);
+drop function if exists register_courier(text, text, text, text, text, text, boolean, text);
 drop function if exists create_order(uuid, text, int, text, text, text);
+
+-- Card numbers typed in Arabic or English digits, without spaces or dashes.
+create or replace function normalize_doc_number(p text) returns text language sql immutable as $$
+  select upper(regexp_replace(translate(coalesce(p, ''), '٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹', '01234567890123456789'),
+                              '[^0-9A-Za-z]', '', 'g'))
+$$;
+
+-- Sign-up (and re-sending after the admin asked for changes). Automatic
+-- checks: every photo present, card numbers well formed and not used by
+-- another courier, and the same photo not already used in another account.
+-- When they pass and auto_approve is on, the account is active at once and
+-- the admin reviews it later.
 create or replace function register_courier(p_name text, p_national_id_front_path text,
                                             p_national_id_back_path text, p_residence_card_path text,
                                             p_selfie_path text, p_signature_path text,
                                             p_pledge_accepted boolean,
-                                            p_referrer_phone text default null)
+                                            p_referrer_phone text default null,
+                                            p_national_id_number text default null,
+                                            p_residence_card_number text default null,
+                                            p_doc_hashes text[] default '{}')
 returns text language plpgsql security definer set search_path = public as $$
-declare uid uuid := auth.uid(); existing text; ref couriers%rowtype;
+declare uid uuid := auth.uid(); existing text; ref couriers%rowtype; st text;
+  nid text := normalize_doc_number(p_national_id_number);
+  rid text := normalize_doc_number(p_residence_card_number);
+  hashes text[] := array(select distinct h from unnest(coalesce(p_doc_hashes, '{}')) h
+                         where h ~ '^[0-9a-f]{64}$');
 begin
   if uid is null then perform fail('يجب تسجيل الدخول'); end if;
   if exists (select 1 from profiles where id = uid and role <> 'courier') then
     perform fail('هذا الرقم مسجل بنوع حساب آخر');
   end if;
   select status into existing from couriers where id = uid;
-  if existing is not null and existing <> 'pending' then perform fail('الحساب مسجل مسبقاً'); end if;
+  if existing is not null and existing not in ('pending', 'needs_changes') then
+    perform fail('الحساب مسجل مسبقاً');
+  end if;
   if p_pledge_accepted is not true then perform fail('يجب الموافقة على التعهد'); end if;
   if coalesce(trim(p_name), '') = '' then perform fail('اكتب الاسم'); end if;
+  if nid !~ '^[0-9]{12}$' then perform fail('رقم البطاقة الوطنية يجب أن يكون 12 رقماً'); end if;
+  if length(rid) < 4 or length(rid) > 20 then perform fail('اكتب رقم بطاقة السكن بشكل صحيح'); end if;
   if not (storage_path_ok(p_national_id_front_path) and storage_path_ok(p_national_id_back_path)
           and storage_path_ok(p_residence_card_path) and storage_path_ok(p_selfie_path)
           and storage_path_ok(p_signature_path)) then
     perform fail('أكمل كل الصور والتوقيع');
+  end if;
+  if cardinality(coalesce(p_doc_hashes, '{}')) > cardinality(hashes) then
+    perform fail('صورت نفس الصورة أكثر من مرة. صوّر كل وجه من البطاقات على حدة');
+  end if;
+  if exists (select 1 from couriers where national_id_number = nid and id <> uid) then
+    perform fail('رقم البطاقة الوطنية هذا مستخدم في حساب مندوب آخر');
+  end if;
+  if exists (select 1 from couriers where residence_card_number = rid and id <> uid) then
+    perform fail('رقم بطاقة السكن هذا مستخدم في حساب مندوب آخر');
+  end if;
+  if exists (select 1 from couriers where doc_hashes && hashes and id <> uid) then
+    perform fail('صورة المستمسك هذه مستخدمة في حساب مندوب آخر');
   end if;
   if coalesce(trim(p_referrer_phone), '') <> '' then
     select * into ref from couriers where phone = normalize_phone(p_referrer_phone);
@@ -367,23 +437,34 @@ begin
     if ref.id = uid then perform fail('لا يمكنك دعوة نفسك'); end if;
   end if;
 
+  select case when auto_approve then 'active' else 'pending' end into st from settings where id = 1;
   insert into profiles (id, role) values (uid, 'courier') on conflict (id) do nothing;
   insert into couriers (id, name, phone, national_id_front_path, national_id_back_path,
                         residence_card_path, selfie_path, signature_path, pledge_text,
-                        referred_by, referrer_name, referrer_phone)
+                        referred_by, referrer_name, referrer_phone,
+                        national_id_number, residence_card_number, doc_hashes,
+                        status, status_note, reviewed, approved_at)
   values (uid, left(trim(p_name), 80), account_phone(), p_national_id_front_path, p_national_id_back_path,
           p_residence_card_path, p_selfie_path, p_signature_path,
           'أنا ' || left(trim(p_name), 80) || ' ' || courier_pledge(),
-          ref.id, ref.name, ref.phone)
+          ref.id, ref.name, ref.phone, nid, rid, hashes,
+          st, '', false, case when st = 'active' then now() end)
   on conflict (id) do update set name = excluded.name,
     national_id_front_path = excluded.national_id_front_path,
     national_id_back_path = excluded.national_id_back_path,
     residence_card_path = excluded.residence_card_path, selfie_path = excluded.selfie_path,
     signature_path = excluded.signature_path, pledge_text = excluded.pledge_text, pledge_signed_at = now(),
+    national_id_number = excluded.national_id_number,
+    residence_card_number = excluded.residence_card_number, doc_hashes = excluded.doc_hashes,
+    status = excluded.status, status_note = '', reviewed = false,
+    approved_at = coalesce(couriers.approved_at, excluded.approved_at),
     referred_by = coalesce(couriers.referred_by, excluded.referred_by),
     referrer_name = coalesce(couriers.referrer_name, excluded.referrer_name),
     referrer_phone = coalesce(couriers.referrer_phone, excluded.referrer_phone);
-  return 'pending';
+  if st = 'active' then
+    perform post_system_message(uid, 'أهلاً بك في QWK! تم تفعيل حسابك. اشحن محفظتك لتبدأ باستلام الطلبات. ستراجع الإدارة معلوماتك لاحقاً.');
+  end if;
+  return st;
 end $$;
 
 -- Friends this courier invited (names and status only).
@@ -721,18 +802,64 @@ begin
   if p_status not in ('active', 'suspended', 'rejected') then perform fail('الحالة غير صحيحة'); end if;
   if p_kind = 'merchant' then
     update merchants set status = p_status, status_note = coalesce(p_note, ''),
-      approved_at = case when p_status = 'active' then coalesce(approved_at, now()) else approved_at end
+      approved_at = case when p_status = 'active' then coalesce(approved_at, now()) else approved_at end,
+      reviewed = true, reviewed_at = now()
     where id = p_id;
   elsif p_kind = 'courier' then
     update couriers set status = p_status, status_note = coalesce(p_note, ''),
       online = case when p_status = 'active' then online else false end,
-      approved_at = case when p_status = 'active' then coalesce(approved_at, now()) else approved_at end
+      approved_at = case when p_status = 'active' then coalesce(approved_at, now()) else approved_at end,
+      reviewed = true, reviewed_at = now()
     where id = p_id;
     if found and p_status = 'active' then perform reward_referrer(p_id); end if;
   else
     perform fail('نوع الحساب غير صحيح');
   end if;
   if not found then perform fail('الحساب غير موجود'); end if;
+end $$;
+
+-- Admin looked at a new signup and everything is right. For an invited
+-- courier this is the "approval" that gives the inviter their points.
+create or replace function mark_account_reviewed(p_kind text, p_id uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare st text;
+begin
+  perform require_role('admin');
+  if p_kind = 'merchant' then
+    update merchants set reviewed = true, reviewed_at = now() where id = p_id returning status into st;
+  elsif p_kind = 'courier' then
+    update couriers set reviewed = true, reviewed_at = now() where id = p_id returning status into st;
+    if st = 'active' then perform reward_referrer(p_id); end if;
+  else
+    perform fail('نوع الحساب غير صحيح');
+  end if;
+  if st is null then perform fail('الحساب غير موجود'); end if;
+end $$;
+
+-- Admin asks a courier or shop to correct their information. The account is
+-- paused (no orders) until they send it again from the app.
+create or replace function request_account_changes(p_kind text, p_id uuid, p_note text) returns void
+language plpgsql security definer set search_path = public as $$
+declare note text := left(trim(coalesce(p_note, '')), 500); n int;
+begin
+  perform require_role('admin');
+  if note = '' then perform fail('اكتب ما المطلوب تعديله'); end if;
+  if p_kind = 'merchant' then
+    update merchants set status = 'needs_changes', status_note = note, reviewed = true, reviewed_at = now()
+    where id = p_id;
+  elsif p_kind = 'courier' then
+    if exists (select 1 from couriers where id = p_id and active_order_id is not null) then
+      perform fail('المندوب يوصل طلباً الآن. اطلب التعديل بعد أن ينهيه');
+    end if;
+    update couriers set status = 'needs_changes', status_note = note, online = false,
+      reviewed = true, reviewed_at = now()
+    where id = p_id;
+  else
+    perform fail('نوع الحساب غير صحيح');
+  end if;
+  get diagnostics n = row_count;
+  if n = 0 then perform fail('الحساب غير موجود'); end if;
+  perform post_system_message(p_id, 'طلبت الإدارة تعديل معلوماتك: ' || note);
 end $$;
 
 -- Admin records a top-up after receiving the money (cash, Zain Cash, Qi Card).
@@ -785,7 +912,8 @@ begin
     referral_points_threshold = coalesce((p->>'referral_points_threshold')::int, referral_points_threshold),
     referral_reward_amount = coalesce((p->>'referral_reward_amount')::int, referral_reward_amount),
     zain_cash_number = coalesce(nullif(trim(p->>'zain_cash_number'), ''), zain_cash_number),
-    qi_card_number = coalesce(nullif(trim(p->>'qi_card_number'), ''), qi_card_number)
+    qi_card_number = coalesce(nullif(trim(p->>'qi_card_number'), ''), qi_card_number),
+    auto_approve = coalesce((p->>'auto_approve')::boolean, auto_approve)
   where id = 1;
   if exists (select 1 from settings where commission_per_order < 0 or min_top_up < 0 or offer_timeout_sec < 3
              or min_daily_online_hours < 0 or warnings_before_fine < 1 or fine_amount < 0
