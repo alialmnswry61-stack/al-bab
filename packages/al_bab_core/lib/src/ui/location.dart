@@ -242,7 +242,31 @@ class _PinBody extends StatelessWidget {
               style: const TextStyle(fontSize: 11),
             ),
           ),
-        Icon(pin.icon, color: pin.color, size: 32),
+        if (pin.icon == Icons.delivery_dining)
+          // Couriers are drawn with the QWK rider picture; the bar under it
+          // keeps the pin's color (for example free vs. busy in admin).
+          Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Image.asset(
+                'assets/courier_pin.png',
+                package: 'al_bab_core',
+                height: 34,
+                errorBuilder: (_, _, _) =>
+                    Icon(pin.icon, color: pin.color, size: 32),
+              ),
+              Container(
+                width: 22,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: pin.color,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ],
+          )
+        else
+          Icon(pin.icon, color: pin.color, size: 32),
       ],
     );
   }
