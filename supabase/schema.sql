@@ -196,6 +196,8 @@ create table if not exists courier_locations (
 );
 create index if not exists courier_locations_idx on courier_locations (courier_id, at desc);
 alter table couriers add column if not exists location_at timestamptz;
+-- Profile photo the courier can change; the signup selfie stays as the ID check.
+alter table couriers add column if not exists photo_path text;
 
 create table if not exists activity_days (
   courier_id uuid not null references couriers (id) on delete cascade,
@@ -824,6 +826,14 @@ begin
     perform require_role('admin');
     update messages set read_by_admin = true where user_id = p_user and not read_by_admin;
   end if;
+end $$;
+
+create or replace function set_courier_photo(p_path text) returns void
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := require_role('courier');
+begin
+  if not storage_path_ok(p_path) then perform fail('الصورة غير صحيحة'); end if;
+  update couriers set photo_path = p_path where id = uid;
 end $$;
 
 -- Live position from the courier app (every few seconds while online). It

@@ -98,7 +98,12 @@ class Courier {
       referrerName = r['referrer_name'],
       referrerPhone = r['referrer_phone'],
       referralPoints = _int(r['referral_points']),
-      locationAt = _ts(r['location_at']);
+      locationAt = _ts(r['location_at']),
+      photoPath = r['photo_path'];
+
+  /// Profile photo chosen by the courier (null = the signup selfie).
+  final String? photoPath;
+  String? get avatarPath => photoPath ?? selfiePath;
 
   /// When the live position was last sent.
   final DateTime? locationAt;

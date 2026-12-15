@@ -8,6 +8,7 @@ import '../device.dart';
 import 'active_order_screen.dart';
 import 'invite_screen.dart';
 import 'offer_card.dart';
+import 'profile_screen.dart';
 import 'wallet_screen.dart';
 
 /// Map with the courier's live position, the "active / closed" switch,
@@ -495,22 +496,36 @@ class _TopRow extends StatelessWidget {
           ),
         ),
         const SizedBox(width: 10),
-        Container(
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            border: Border.all(color: theme.colorScheme.primary, width: 3),
-            boxShadow: const [BoxShadow(blurRadius: 4, color: Colors.black26)],
+        GestureDetector(
+          onTap: () => Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (_) => ProfileScreen(courierId: courier.id),
+            ),
           ),
-          child: ClipOval(
-            child: SizedBox(
-              width: 60,
-              height: 60,
-              child: courier.selfiePath == null
-                  ? const ColoredBox(
-                      color: Colors.white,
-                      child: Icon(Icons.person, size: 36),
-                    )
-                  : StorageImage(courier.selfiePath, height: 60),
+          child: Container(
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              border: Border.all(color: theme.colorScheme.primary, width: 3),
+              boxShadow: const [
+                BoxShadow(blurRadius: 4, color: Colors.black26),
+              ],
+            ),
+            child: ClipOval(
+              child: SizedBox(
+                width: 60,
+                height: 60,
+                child: courier.avatarPath == null
+                    ? const ColoredBox(
+                        color: Colors.white,
+                        child: Icon(Icons.person, size: 36),
+                      )
+                    : StorageImage(
+                        courier.avatarPath,
+                        key: ValueKey(courier.avatarPath),
+                        height: 60,
+                      ),
+              ),
             ),
           ),
         ),
@@ -851,6 +866,11 @@ class _Menu extends StatelessWidget {
                 Text(courier.phone, textDirection: TextDirection.ltr),
               ],
             ),
+          ),
+          ListTile(
+            leading: const Icon(Icons.settings),
+            title: const Text('الإعدادات والصورة الشخصية'),
+            onTap: () => go(ProfileScreen(courierId: courier.id)),
           ),
           ListTile(
             leading: const Icon(Icons.account_balance_wallet),

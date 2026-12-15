@@ -224,6 +224,12 @@ select pg_temp.expect_error($$select post_system_message('00000000-0000-0000-000
 select pg_temp.as_user(:M);
 select pg_temp.check((select count(*) from messages) = 0, 'merchant cannot read courier messages');
 
+-- Profile photo.
+select pg_temp.as_user(:C1);
+select pg_temp.expect_error($$select set_courier_photo('someone-else/photo')$$, 'غير صحيحة');
+select set_courier_photo('00000000-0000-0000-0000-0000000000c1/profile_1');
+select pg_temp.check((select photo_path from couriers where id = :C1) like '%/profile_1', 'photo changed');
+
 -- Live location and route trail (admin only).
 select pg_temp.as_user(:C1);
 select courier_location(33.3160, 44.3670);
