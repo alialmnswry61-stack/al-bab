@@ -224,6 +224,22 @@ select pg_temp.expect_error($$select post_system_message('00000000-0000-0000-000
 select pg_temp.as_user(:M);
 select pg_temp.check((select count(*) from messages) = 0, 'merchant cannot read courier messages');
 
+-- Top-up request with a transfer receipt, then admin approval / rejection.
+select pg_temp.as_user(:C2);
+select pg_temp.expect_error($$select request_top_up('zain_cash', 500, '00000000-0000-0000-0000-0000000000c2/topups/r1')$$, 'أقل مبلغ');
+select pg_temp.expect_error($$select request_top_up('zain_cash', 10000, 'x/topups/r1')$$, 'وصل');
+select request_top_up('zain_cash', 10000, '00000000-0000-0000-0000-0000000000c2/topups/r1') as t1 \gset
+select request_top_up('qi_card', 15000, '00000000-0000-0000-0000-0000000000c2/topups/r2') as t2 \gset
+select pg_temp.expect_error($$select review_top_up('$$ || :'t1' || $$', true)$$, 'صلاحية');
+select pg_temp.as_user(:A);
+select balance as c2_before from couriers where id = :C2 \gset
+select review_top_up(:'t1', true);
+select pg_temp.check((select balance from couriers where id = :C2) = :c2_before + 10000, 'top-up request credited');
+select pg_temp.expect_error($$select review_top_up('$$ || :'t1' || $$', true)$$, 'مسبقاً');
+select review_top_up(:'t2', false, null, 'المبلغ لم يصل');
+select pg_temp.check((select balance from couriers where id = :C2) = :c2_before + 10000, 'rejected request not credited');
+select pg_temp.check((select count(*) from messages where user_id = :C2 and body like '%لم يتم قبول%') = 1, 'rejection notice');
+
 -- Shop settings.
 select pg_temp.as_user(:M);
 select pg_temp.expect_error($$select update_merchant_profile('  ')$$, 'اكتب اسم المحل');

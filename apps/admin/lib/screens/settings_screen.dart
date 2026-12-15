@@ -64,6 +64,10 @@ class _SettingsFormState extends State<_SettingsForm> {
       _c(widget.settings.referralRewardAmount),
     ),
   };
+  late final _zain = TextEditingController(
+    text: widget.settings.zainCashNumber,
+  );
+  late final _qi = TextEditingController(text: widget.settings.qiCardNumber);
   late final _bands = [
     for (final b in widget.settings.feeBands) (_c(b.maxKm), _c(b.fee)),
   ];
@@ -75,6 +79,8 @@ class _SettingsFormState extends State<_SettingsForm> {
     final data = <String, dynamic>{
       for (final e in _fields.entries)
         e.key: int.tryParse(e.value.$2.text.trim()) ?? -1,
+      'zain_cash_number': _zain.text.trim(),
+      'qi_card_number': _qi.text.trim(),
       'fee_bands': [
         for (final b in _bands)
           if (b.$1.text.trim().isNotEmpty)
@@ -106,7 +112,22 @@ class _SettingsFormState extends State<_SettingsForm> {
                 decoration: InputDecoration(labelText: e.$1),
               ),
             ),
+          TextField(
+            controller: _zain,
+            keyboardType: TextInputType.phone,
+            decoration: const InputDecoration(
+              labelText: 'رقم زين كاش لاستلام شحن المحافظ',
+            ),
+          ),
           const SizedBox(height: 12),
+          TextField(
+            controller: _qi,
+            keyboardType: TextInputType.phone,
+            decoration: const InputDecoration(
+              labelText: 'رقم كي كارد لاستلام شحن المحافظ',
+            ),
+          ),
+          const SizedBox(height: 24),
           Text(
             'أجرة التوصيل حسب بُعد المنطقة عن المحل',
             style: Theme.of(context).textTheme.titleMedium,

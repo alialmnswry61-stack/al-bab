@@ -13,6 +13,7 @@ class AdminAlerts extends ChangeNotifier {
       _api.couriers().listen(_onCouriers),
       _api.merchants().listen(_onMerchants),
       _api.allMessages().listen(_onMessages),
+      _api.topUpRequests().listen(_onTopUps),
     ];
     _initNotifications();
   }
@@ -24,6 +25,8 @@ class AdminAlerts extends ChangeNotifier {
   int _nextId = 100;
 
   int pendingCouriers = 0;
+  int pendingTopUps = 0;
+  Set<String>? _pendingTopUpIds;
   int pendingMerchants = 0;
   int unreadFromCouriers = 0;
   int unreadFromMerchants = 0;
@@ -131,6 +134,23 @@ class AdminAlerts extends ChangeNotifier {
         .where((m) => _courierNames.containsKey(m.userId))
         .length;
     unreadFromMerchants = unread.length - unreadFromCouriers;
+    notifyListeners();
+  }
+
+  void _onTopUps(List<TopUpRequest> list) {
+    final pending = list.where((r) => r.pending).toList();
+    final ids = {for (final r in pending) r.id};
+    if (_pendingTopUpIds != null) {
+      for (final r in pending) {
+        if (_pendingTopUpIds!.contains(r.id)) continue;
+        _alert(
+          'طلب شحن محفظة جديد',
+          '${_courierNames[r.courierId] ?? 'مندوب'} أرسل ${formatIqd(r.amount)} عبر ${r.methodLabel}',
+        );
+      }
+    }
+    _pendingTopUpIds = ids;
+    pendingTopUps = pending.length;
     notifyListeners();
   }
 

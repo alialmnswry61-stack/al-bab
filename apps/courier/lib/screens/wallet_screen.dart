@@ -1,6 +1,8 @@
 import 'package:al_bab_core/al_bab_core.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'topup_screen.dart';
+
 class WalletScreen extends StatelessWidget {
   const WalletScreen({
     super.key,
@@ -36,7 +38,7 @@ class WalletScreen extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 8),
-          TopUpInstructions(settings: settings),
+          TopUpInstructions(settings: settings, courierId: courier.id),
           const SizedBox(height: 16),
           Text('سجل الحركات', style: Theme.of(context).textTheme.titleMedium),
           StreamBuilder<List<WalletTx>>(
@@ -82,10 +84,15 @@ class WalletScreen extends StatelessWidget {
   }
 }
 
-/// How to top up in v1: pay the admin, the admin adds the balance.
+/// Big "top up" button leading to the Zain Cash / Qi Card form.
 class TopUpInstructions extends StatelessWidget {
-  const TopUpInstructions({super.key, required this.settings});
+  const TopUpInstructions({
+    super.key,
+    required this.settings,
+    required this.courierId,
+  });
   final AppSettings settings;
+  final String courierId;
 
   @override
   Widget build(BuildContext context) {
@@ -93,10 +100,47 @@ class TopUpInstructions extends StatelessWidget {
       color: Theme.of(context).colorScheme.secondaryContainer,
       child: Padding(
         padding: const EdgeInsets.all(16),
-        child: Text(
-          'لشحن المحفظة: ادفع المبلغ للإدارة نقداً أو عبر زين كاش أو كي كارد، '
-          'وستضيفه الإدارة لرصيدك. أقل مبلغ للشحن ${formatIqd(settings.minTopUp)}.',
-          style: const TextStyle(height: 1.6),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'اشحن محفظتك عبر زين كاش أو كي كارد ثم ارفع وصل الإرسال. '
+              'أقل مبلغ للشحن ${formatIqd(settings.minTopUp)}.',
+              style: const TextStyle(height: 1.6),
+            ),
+            const SizedBox(height: 8),
+            ListTile(
+              dense: true,
+              leading: const Icon(Icons.phone_android),
+              title: const Text('زين كاش'),
+              trailing: Text(
+                settings.zainCashNumber,
+                textDirection: TextDirection.ltr,
+                style: const TextStyle(fontWeight: FontWeight.bold),
+              ),
+            ),
+            ListTile(
+              dense: true,
+              leading: const Icon(Icons.credit_card),
+              title: const Text('كي كارد'),
+              trailing: Text(
+                settings.qiCardNumber,
+                textDirection: TextDirection.ltr,
+                style: const TextStyle(fontWeight: FontWeight.bold),
+              ),
+            ),
+            const SizedBox(height: 8),
+            FilledButton.icon(
+              onPressed: () => Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => TopUpScreen(courierId: courierId),
+                ),
+              ),
+              icon: const Icon(Icons.add_card),
+              label: const Text('شحن المحفظة'),
+            ),
+          ],
         ),
       ),
     );

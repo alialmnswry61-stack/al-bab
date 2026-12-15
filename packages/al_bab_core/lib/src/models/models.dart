@@ -287,6 +287,8 @@ class AppSettings {
           (r?['referral_points_threshold'] as num?)?.toInt() ?? 50,
       referralRewardAmount =
           (r?['referral_reward_amount'] as num?)?.toInt() ?? 5000,
+      zainCashNumber = r?['zain_cash_number'] ?? '07808799567',
+      qiCardNumber = r?['qi_card_number'] ?? '07808799567',
       feeBands =
           ((r?['fee_bands'] as List?) ??
                   const [
@@ -312,6 +314,9 @@ class AppSettings {
       referralPointsPerInvite,
       referralPointsThreshold,
       referralRewardAmount;
+
+  /// Numbers couriers send top-up money to.
+  final String zainCashNumber, qiCardNumber;
   final List<({double maxKm, int fee})> feeBands;
 
   /// Same rule as the server: first band that covers the distance.
@@ -352,4 +357,29 @@ class TrailPoint {
   final LatLngPoint point;
   final String? orderId;
   final DateTime? at;
+}
+
+/// A courier's request to top up the wallet, with the transfer receipt.
+class TopUpRequest {
+  TopUpRequest.fromRow(DbRow r)
+    : id = r['id'],
+      courierId = r['courier_id'],
+      method = r['method'] ?? '',
+      amount = _int(r['amount']),
+      receiptPath = r['receipt_path'] ?? '',
+      status = r['status'] ?? 'pending',
+      note = r['note'] ?? '',
+      createdAt = _ts(r['created_at']);
+
+  final String id, courierId, method, receiptPath, status, note;
+  final int amount;
+  final DateTime? createdAt;
+
+  bool get pending => status == 'pending';
+  String get methodLabel => method == 'qi_card' ? 'كي كارد' : 'زين كاش';
+  String get statusLabel => switch (status) {
+    'approved' => 'تم الشحن',
+    'rejected' => 'مرفوض',
+    _ => 'قيد المراجعة',
+  };
 }

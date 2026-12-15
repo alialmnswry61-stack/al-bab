@@ -142,6 +142,15 @@ class AlBabApi {
       .limit(limit)
       .map((rows) => rows.map(ChatMessage.fromRow).toList());
 
+  /// Top-up requests: one courier's, or (admin, null) everyone's.
+  Stream<List<TopUpRequest>> topUpRequests([String? courierId]) {
+    final q = db.from('topup_requests').stream(primaryKey: ['id']);
+    return (courierId == null ? q : q.eq('courier_id', courierId))
+        .order('created_at')
+        .limit(300)
+        .map((rows) => rows.map(TopUpRequest.fromRow).toList());
+  }
+
   Future<void> sendMessage(String body) =>
       rpc('send_message', {'p_body': body});
 

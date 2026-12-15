@@ -949,7 +949,7 @@ class LockedScreen extends StatelessWidget {
             textAlign: TextAlign.center,
           ),
           const SizedBox(height: 16),
-          TopUpInstructions(settings: settings),
+          TopUpInstructions(settings: settings, courierId: courier.id),
           const SizedBox(height: 16),
           OutlinedButton(
             onPressed: () => Navigator.push(

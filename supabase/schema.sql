@@ -27,6 +27,9 @@ create table if not exists settings (
 alter table settings add column if not exists referral_points_per_invite int not null default 5;
 alter table settings add column if not exists referral_points_threshold int not null default 50;
 alter table settings add column if not exists referral_reward_amount int not null default 5000;
+-- Where couriers send top-up money (shown in the courier app).
+alter table settings add column if not exists zain_cash_number text not null default '07808799567';
+alter table settings add column if not exists qi_card_number text not null default '07808799567';
 insert into settings (id) values (1) on conflict do nothing;
 
 -- ---------- Accounts ----------
@@ -184,6 +187,21 @@ create table if not exists messages (
   created_at timestamptz not null default now()
 );
 create index if not exists messages_user_idx on messages (user_id, created_at desc);
+
+-- ---------- Top-up requests: courier sends money, uploads the transfer receipt ----------
+create table if not exists topup_requests (
+  id uuid primary key default gen_random_uuid(),
+  courier_id uuid not null references couriers (id) on delete cascade,
+  method text not null check (method in ('zain_cash', 'qi_card')),
+  amount int not null,
+  receipt_path text not null,
+  status text not null default 'pending' check (status in ('pending', 'approved', 'rejected')),
+  note text not null default '',
+  reviewed_by uuid,
+  reviewed_at timestamptz,
+  created_at timestamptz not null default now()
+);
+create index if not exists topup_requests_idx on topup_requests (status, created_at desc);
 
 -- ---------- Live courier positions (route trail for the administration) ----------
 create table if not exists courier_locations (
@@ -765,7 +783,9 @@ begin
     fee_bands = coalesce(p->'fee_bands', fee_bands),
     referral_points_per_invite = coalesce((p->>'referral_points_per_invite')::int, referral_points_per_invite),
     referral_points_threshold = coalesce((p->>'referral_points_threshold')::int, referral_points_threshold),
-    referral_reward_amount = coalesce((p->>'referral_reward_amount')::int, referral_reward_amount)
+    referral_reward_amount = coalesce((p->>'referral_reward_amount')::int, referral_reward_amount),
+    zain_cash_number = coalesce(nullif(trim(p->>'zain_cash_number'), ''), zain_cash_number),
+    qi_card_number = coalesce(nullif(trim(p->>'qi_card_number'), ''), qi_card_number)
   where id = 1;
   if exists (select 1 from settings where commission_per_order < 0 or min_top_up < 0 or offer_timeout_sec < 3
              or min_daily_online_hours < 0 or warnings_before_fine < 1 or fine_amount < 0
@@ -848,6 +868,49 @@ begin
   where id = uid;
 end $$;
 
+-- Courier: "I sent the money, here is the receipt".
+create or replace function request_top_up(p_method text, p_amount int, p_receipt_path text) returns uuid
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := require_role('courier'); s settings%rowtype; new_id uuid;
+begin
+  select * into s from settings where id = 1;
+  if p_method not in ('zain_cash', 'qi_card') then perform fail('اختر طريقة الدفع'); end if;
+  if p_amount is null or p_amount < s.min_top_up then
+    perform fail('أقل مبلغ للشحن هو ' || s.min_top_up || ' دينار');
+  end if;
+  if not storage_path_ok(p_receipt_path) then perform fail('ارفع صورة وصل الإرسال'); end if;
+  if (select count(*) from topup_requests where courier_id = uid and status = 'pending') >= 3 then
+    perform fail('لديك طلبات شحن قيد المراجعة، انتظر قليلاً');
+  end if;
+  insert into topup_requests (courier_id, method, amount, receipt_path)
+  values (uid, p_method, p_amount, p_receipt_path) returning id into new_id;
+  perform post_system_message(uid, 'استلمنا وصل الإرسال بمبلغ ' || p_amount
+    || ' دينار. سيتم شحن محفظتك بعد قليل بعد مراجعة الإدارة.');
+  return new_id;
+end $$;
+
+-- Admin: credit the wallet (optionally with a corrected amount) or reject.
+create or replace function review_top_up(p_id uuid, p_approve boolean, p_amount int default null,
+                                         p_note text default '')
+returns void language plpgsql security definer set search_path = public as $$
+declare admin_id uuid := require_role('admin'); r topup_requests%rowtype;
+begin
+  select * into r from topup_requests where id = p_id for update;
+  if not found then perform fail('الطلب غير موجود'); end if;
+  if r.status <> 'pending' then perform fail('تمت مراجعة هذا الطلب مسبقاً'); end if;
+  if p_approve then
+    perform top_up_wallet(r.courier_id, coalesce(p_amount, r.amount), r.method, 'وصل ' || left(r.id::text, 8));
+    update topup_requests set status = 'approved', amount = coalesce(p_amount, r.amount),
+      note = coalesce(p_note, ''), reviewed_by = admin_id, reviewed_at = now() where id = p_id;
+  else
+    update topup_requests set status = 'rejected', note = coalesce(p_note, ''),
+      reviewed_by = admin_id, reviewed_at = now() where id = p_id;
+    perform post_system_message(r.courier_id, 'لم يتم قبول طلب الشحن بمبلغ ' || r.amount || ' دينار'
+      || case when coalesce(trim(p_note), '') <> '' then ': ' || p_note else '.' end
+      || ' تواصل مع الدعم إن كان هناك خطأ.');
+  end if;
+end $$;
+
 -- Live position from the courier app (every few seconds while online). It
 -- moves the courier's dot for the administration and adds to the route
 -- trail; it does not count working hours (courier_heartbeat does).
@@ -879,6 +942,10 @@ alter table offers enable row level security;
 alter table wallet_transactions enable row level security;
 alter table activity_days enable row level security;
 alter table messages enable row level security;
+alter table topup_requests enable row level security;
+
+drop policy if exists read_topups on topup_requests;
+create policy read_topups on topup_requests for select to authenticated using (courier_id = auth.uid() or is_admin());
 alter table courier_locations enable row level security;
 
 drop policy if exists read_messages on messages;

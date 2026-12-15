@@ -9,6 +9,7 @@ import 'screens/merchants_screen.dart';
 import 'screens/messages_screen.dart';
 import 'screens/orders_screen.dart';
 import 'screens/settings_screen.dart';
+import 'screens/topups_screen.dart';
 import 'screens/zones_screen.dart';
 
 Future<void> main() async {
@@ -103,6 +104,7 @@ class _AdminShellState extends State<AdminShell> {
     2 => _alerts.pendingCouriers,
     3 => _alerts.pendingMerchants,
     4 => _alerts.unreadMessages,
+    5 => _alerts.pendingTopUps,
     _ => 0,
   };
 
@@ -112,6 +114,7 @@ class _AdminShellState extends State<AdminShell> {
     (Icons.delivery_dining, 'المناديب', CouriersScreen()),
     (Icons.store, 'المحلات', MerchantsScreen()),
     (Icons.mail, 'الرسائل', MessagesScreen()),
+    (Icons.add_card, 'الشحن', TopUpsScreen()),
     (Icons.map, 'المناطق', ZonesScreen()),
     (Icons.settings, 'الإعدادات', SettingsScreen()),
   ];
