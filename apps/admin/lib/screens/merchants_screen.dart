@@ -1,6 +1,8 @@
 import 'package:al_bab_core/al_bab_core.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'merchant_detail_screen.dart';
+
 class MerchantsScreen extends StatelessWidget {
   const MerchantsScreen({super.key});
 
@@ -42,6 +44,7 @@ class MerchantsScreen extends StatelessWidget {
                   '${m.phone} • ${m.address}\n${accountStatusLabel(m.status)}',
                 ),
                 isThreeLine: true,
+                onTap: () => MerchantDetailScreen.open(context, m.id),
                 trailing: Wrap(
                   spacing: 8,
                   children: [

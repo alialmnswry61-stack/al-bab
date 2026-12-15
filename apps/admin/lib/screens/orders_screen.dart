@@ -1,6 +1,8 @@
 import 'package:al_bab_core/al_bab_core.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'merchant_detail_screen.dart';
+
 class OrdersScreen extends StatefulWidget {
   const OrdersScreen({super.key});
 
@@ -67,7 +69,16 @@ class _OrdersScreenState extends State<OrdersScreen> {
                     DataRow(
                       cells: [
                         DataCell(Text(formatDateTime(o.createdAt))),
-                        DataCell(Text(o.merchantName)),
+                        DataCell(
+                          Text(
+                            o.merchantName,
+                            style: const TextStyle(
+                              decoration: TextDecoration.underline,
+                            ),
+                          ),
+                          onTap: () =>
+                              MerchantDetailScreen.open(context, o.merchantId),
+                        ),
                         DataCell(Text(o.zoneName)),
                         DataCell(
                           Text(

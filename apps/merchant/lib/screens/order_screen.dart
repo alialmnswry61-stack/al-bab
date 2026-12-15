@@ -70,12 +70,19 @@ class OrderScreen extends StatelessWidget {
                 ),
               ),
               ListTile(
-                title: const Text('سعر الطلب'),
-                trailing: Text(formatIqd(o.itemsPrice)),
+                title: const Text('السعر الكامل (يدفعه الزبون)'),
+                trailing: Text(
+                  formatIqd(o.totalForCustomer),
+                  style: const TextStyle(fontWeight: FontWeight.bold),
+                ),
               ),
               ListTile(
-                title: const Text('أجرة التوصيل'),
+                title: const Text('منها أجرة التوصيل'),
                 trailing: Text(formatIqd(o.deliveryFee)),
+              ),
+              ListTile(
+                title: const Text('يدفع لك المندوب'),
+                trailing: Text(formatIqd(o.itemsPrice)),
               ),
               if (o.notes.isNotEmpty)
                 ListTile(title: const Text('ملاحظات'), subtitle: Text(o.notes)),

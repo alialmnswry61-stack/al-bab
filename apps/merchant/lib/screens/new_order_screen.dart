@@ -5,8 +5,9 @@ import 'package:material_ui/material_ui.dart';
 import 'order_screen.dart';
 
 /// Merchant fills the order by hand, or attaches a photo of the receipt.
-/// Customer phone, area and the order price are always required: the courier
-/// pays that price in cash at pickup.
+/// Customer phone, area and the full price are always required. The full
+/// price is what the customer pays, delivery fee included; the courier pays
+/// the shop that price minus the fee in cash at pickup.
 class NewOrderScreen extends StatefulWidget {
   const NewOrderScreen({super.key, required this.merchant});
   final Merchant merchant;
@@ -22,6 +23,9 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
   final _address = TextEditingController();
   final _notes = TextEditingController();
   Zone? _zone;
+
+  int? get _total =>
+      int.tryParse(_price.text.replaceAll(RegExp(r'[^0-9]'), ''));
   XFile? _receipt;
 
   Future<void> _pickReceipt(ImageSource source) async {
@@ -48,9 +52,8 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
       orderId = await AlBabApi.instance.rpc<String>('create_order', {
         'p_zone_id': _zone!.id,
         'p_customer_phone': normalizeIraqiPhone(_phone.text),
-        'p_items_price': int.parse(
-          _price.text.replaceAll(RegExp(r'[^0-9]'), ''),
-        ),
+        'p_items_price': 0,
+        'p_total_price': _total,
         'p_customer_address': _address.text.trim(),
         'p_notes': _notes.text.trim(),
         'p_receipt_photo_path': receiptPath,
@@ -63,6 +66,28 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
       );
     }
   }
+
+  String _zoneLabel(Zone z, AppSettings settings) {
+    final here = widget.merchant.location;
+    if (here == null || z.center == null) return z.name;
+    final fee = settings.feeFor(distanceKm(here, z.center!));
+    return fee == null
+        ? '${z.name} (خارج النطاق)'
+        : '${z.name} • ${formatIqd(fee)}';
+  }
+
+  Widget _line(String label, String value, {bool bold = false}) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 2),
+    child: Row(
+      children: [
+        Expanded(child: Text(label)),
+        Text(
+          value,
+          style: TextStyle(fontWeight: bold ? FontWeight.bold : null),
+        ),
+      ],
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -91,7 +116,10 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                     ),
                     items: [
                       for (final z in snap.data ?? const <Zone>[])
-                        DropdownMenuItem(value: z, child: Text(z.name)),
+                        DropdownMenuItem(
+                          value: z,
+                          child: Text(_zoneLabel(z, settings)),
+                        ),
                     ],
                     validator: (v) => v == null ? 'اختر المنطقة' : null,
                     onChanged: (z) => setState(() => _zone = z),
@@ -123,19 +151,42 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                 TextFormField(
                   controller: _price,
                   keyboardType: TextInputType.number,
+                  onChanged: (_) => setState(() {}),
                   decoration: const InputDecoration(
-                    labelText: 'سعر الطلب (دينار)',
+                    labelText: 'السعر الكامل للزبون (شامل التوصيل)',
                     helperText:
-                        'المبلغ الذي يدفعه المندوب لك نقداً عند الاستلام',
+                        'المبلغ الذي يدفعه الزبون كاملاً، مع أجرة التوصيل',
                   ),
-                  validator: (v) =>
-                      int.tryParse(
-                            (v ?? '').replaceAll(RegExp(r'[^0-9]'), ''),
-                          ) ==
-                          null
-                      ? 'اكتب السعر'
-                      : null,
+                  validator: (v) {
+                    final t = int.tryParse(
+                      (v ?? '').replaceAll(RegExp(r'[^0-9]'), ''),
+                    );
+                    if (t == null) return 'اكتب السعر';
+                    if (fee != null && t <= fee) {
+                      return 'السعر يجب أن يكون أكبر من أجرة التوصيل';
+                    }
+                    return null;
+                  },
                 ),
+                if (fee != null && (_total ?? 0) > fee)
+                  Card(
+                    margin: const EdgeInsets.only(top: 8),
+                    child: Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          _line('يدفع الزبون', formatIqd(_total!)),
+                          _line('منها أجرة التوصيل', formatIqd(fee)),
+                          _line(
+                            'يدفع لك المندوب عند الاستلام',
+                            formatIqd(_total! - fee),
+                            bold: true,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
                 const SizedBox(height: 12),
                 TextFormField(
                   controller: _address,

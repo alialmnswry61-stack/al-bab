@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:al_bab_core/al_bab_core.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -255,6 +257,25 @@ class CourierDetailScreen extends StatelessWidget {
                   ),
                   _InvitedBy(courierId: c.id),
                   const SizedBox(height: 12),
+                  _LiveRoute(courier: c),
+                  Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: TextButton.icon(
+                      onPressed: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => ChatScreen(
+                            userId: c.id,
+                            title: c.name,
+                            asAdmin: true,
+                          ),
+                        ),
+                      ),
+                      icon: const Icon(Icons.mail),
+                      label: const Text('مراسلة المندوب'),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
                   Wrap(
                     spacing: 8,
                     runSpacing: 8,
@@ -388,6 +409,104 @@ class _InvitedBy extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+}
+
+/// Live position and today's route of a courier, refreshed every 15 seconds.
+class _LiveRoute extends StatefulWidget {
+  const _LiveRoute({required this.courier});
+  final Courier courier;
+
+  @override
+  State<_LiveRoute> createState() => _LiveRouteState();
+}
+
+class _LiveRouteState extends State<_LiveRoute> {
+  List<TrailPoint> _trail = const [];
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+    _timer = Timer.periodic(const Duration(seconds: 15), (_) => _load());
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    final now = DateTime.now();
+    try {
+      final t = await AlBabApi.instance.courierTrail(
+        widget.courier.id,
+        since: DateTime(now.year, now.month, now.day),
+      );
+      if (mounted) setState(() => _trail = t);
+    } catch (_) {}
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = widget.courier;
+    final here = c.location ?? (_trail.isEmpty ? null : _trail.last.point);
+    if (here == null) {
+      return const Padding(
+        padding: EdgeInsets.all(8),
+        child: Text('لا يوجد موقع للمندوب بعد'),
+      );
+    }
+    // A separate line for each order, so the routes of different deliveries
+    // are not joined.
+    final lines = <List<LatLngPoint>>[];
+    String? current = '-';
+    for (final p in _trail) {
+      if (lines.isEmpty || p.orderId != current) {
+        lines.add([]);
+        current = p.orderId;
+      }
+      lines.last.add(p.point);
+    }
+    final seen = c.locationAt ?? c.lastSeenAt;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'الموقع المباشر وخط السير اليوم',
+          style: Theme.of(context).textTheme.titleMedium,
+        ),
+        Text(
+          'آخر تحديث: ${formatDateTime(seen)}'
+          '${c.activeOrderId != null ? ' • في توصيل الآن' : ''}',
+        ),
+        const SizedBox(height: 6),
+        SizedBox(
+          height: 300,
+          child: AlBabMap(
+            key: ValueKey(c.id),
+            center: here,
+            zoom: 14,
+            lines: [
+              for (final l in lines)
+                if (l.length > 1) l,
+            ],
+            pins: [
+              MapPin(
+                here,
+                color: c.activeOrderId == null
+                    ? Colors.green.shade700
+                    : Colors.blue,
+                icon: Icons.delivery_dining,
+                label: c.name,
+              ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 }

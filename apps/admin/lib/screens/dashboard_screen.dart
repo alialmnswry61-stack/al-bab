@@ -1,6 +1,9 @@
 import 'package:al_bab_core/al_bab_core.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'couriers_screen.dart';
+import 'merchant_detail_screen.dart';
+
 /// Today's numbers and a live map of online couriers and merchants.
 class DashboardScreen extends StatelessWidget {
   const DashboardScreen({super.key});
@@ -79,6 +82,7 @@ class DashboardScreen extends StatelessWidget {
                           color: Colors.orange.shade800,
                           icon: Icons.storefront,
                           label: m.name,
+                          onTap: () => MerchantDetailScreen.open(context, m.id),
                         ),
                       for (final c in online)
                         MapPin(
@@ -88,6 +92,12 @@ class DashboardScreen extends StatelessWidget {
                               : Colors.blue,
                           icon: Icons.delivery_dining,
                           label: c.name,
+                          onTap: () => Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => CourierDetailScreen(id: c.id),
+                            ),
+                          ),
                         ),
                     ],
                   );

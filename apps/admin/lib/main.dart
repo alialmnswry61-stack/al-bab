@@ -5,6 +5,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'screens/couriers_screen.dart';
 import 'screens/dashboard_screen.dart';
 import 'screens/merchants_screen.dart';
+import 'screens/messages_screen.dart';
 import 'screens/orders_screen.dart';
 import 'screens/settings_screen.dart';
 import 'screens/zones_screen.dart';
@@ -85,6 +86,7 @@ class _AdminShellState extends State<AdminShell> {
     (Icons.receipt_long, 'الطلبات', OrdersScreen()),
     (Icons.delivery_dining, 'المناديب', CouriersScreen()),
     (Icons.store, 'المحلات', MerchantsScreen()),
+    (Icons.mail, 'الرسائل', MessagesScreen()),
     (Icons.map, 'المناطق', ZonesScreen()),
     (Icons.settings, 'الإعدادات', SettingsScreen()),
   ];
