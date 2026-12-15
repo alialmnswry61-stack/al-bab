@@ -37,6 +37,25 @@ class Device {
     }
   }
 
+  /// Phone notification that opens the app when tapped. id 1 = reminder to
+  /// come back, id 2 = new order.
+  static Future<void> notify(
+    int id,
+    String title,
+    String body, {
+    bool urgent = false,
+  }) => _call('notify', {
+    'id': id,
+    'title': title,
+    'body': body,
+    'urgent': urgent,
+  });
+
+  static Future<void> cancelNotifications() => _call('cancelNotifications');
+
+  static Future<void> askNotificationPermission() =>
+      _call('askNotificationPermission');
+
   static Future<void> openSoundSettings() => _call('openSoundSettings');
 
   /// True when the phone is on silent/vibrate or the alarm volume is off, so

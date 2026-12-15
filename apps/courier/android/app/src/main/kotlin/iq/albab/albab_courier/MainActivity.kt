@@ -1,6 +1,12 @@
 package iq.albab.albab_courier
 
 import android.content.Context
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.pm.PackageManager
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
@@ -66,6 +72,29 @@ class MainActivity : FlutterActivity() {
                             }
                             result.success(null)
                         }
+                        "notify" -> {
+                            showNotification(
+                                call.argument<Int>("id") ?: 1,
+                                call.argument<String>("title") ?: "",
+                                call.argument<String>("body") ?: "",
+                                call.argument<Boolean>("urgent") ?: false,
+                            )
+                            result.success(null)
+                        }
+                        "cancelNotifications" -> {
+                            (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).let {
+                                it.cancel(1); it.cancel(2)
+                            }
+                            result.success(null)
+                        }
+                        "askNotificationPermission" -> {
+                            if (Build.VERSION.SDK_INT >= 33 &&
+                                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                            ) {
+                                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 7)
+                            }
+                            result.success(null)
+                        }
                         "navigate" -> {
                             val lat = call.argument<Double>("lat") ?: 0.0
                             val lng = call.argument<Double>("lng") ?: 0.0
@@ -85,6 +114,39 @@ class MainActivity : FlutterActivity() {
                     result.error("device", e.message, null)
                 }
             }
+    }
+
+    /// Notification that opens the app when tapped. "urgent" = new order
+    /// (own channel, so the courier can give it a louder sound).
+    private fun showNotification(id: Int, title: String, body: String, urgent: Boolean) {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val channelId = if (urgent) "albab_offers" else "albab_reminders"
+        if (Build.VERSION.SDK_INT >= 26 && nm.getNotificationChannel(channelId) == null) {
+            val ch = NotificationChannel(
+                channelId,
+                if (urgent) "طلبات جديدة" else "تذكير بالعودة للتطبيق",
+                NotificationManager.IMPORTANCE_HIGH,
+            )
+            ch.enableVibration(true)
+            nm.createNotificationChannel(ch)
+        }
+        val open = PendingIntent.getActivity(
+            this, id,
+            Intent(this, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val b = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, channelId)
+        else @Suppress("DEPRECATION") Notification.Builder(this).setPriority(Notification.PRIORITY_HIGH)
+            .setDefaults(Notification.DEFAULT_ALL)
+        b.setSmallIcon(applicationInfo.icon)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(Notification.BigTextStyle().bigText(body))
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .setCategory(if (urgent) Notification.CATEGORY_CALL else Notification.CATEGORY_REMINDER)
+        nm.notify(id, b.build())
     }
 
     /// Opens turn-by-turn directions in Waze, Darbuna or Google Maps. If the

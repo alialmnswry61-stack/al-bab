@@ -36,16 +36,18 @@ Future<LatLngPoint?> currentPosition() async {
 Stream<LatLngPoint> positionStream({
   int distanceM = 10,
   bool keepInBackground = false,
+  String notificationTitle = 'علباب',
+  String notificationText = 'التطبيق يعمل',
 }) => Geolocator.getPositionStream(
   locationSettings:
       keepInBackground && defaultTargetPlatform == TargetPlatform.android
       ? AndroidSettings(
           accuracy: LocationAccuracy.high,
           distanceFilter: distanceM,
-          foregroundNotificationConfig: const ForegroundNotificationConfig(
-            notificationTitle: 'علباب: توصيل جارٍ',
-            notificationText: 'موقعك يُرسل للإدارة حتى تنتهي من الطلب',
-            notificationChannelName: 'التوصيل الجاري',
+          foregroundNotificationConfig: ForegroundNotificationConfig(
+            notificationTitle: notificationTitle,
+            notificationText: notificationText,
+            notificationChannelName: 'حالة الاتصال',
             enableWakeLock: true,
           ),
         )

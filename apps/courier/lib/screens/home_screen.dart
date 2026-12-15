@@ -38,8 +38,21 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   final _rung = <String>{};
   List<Offer> _offers = const [];
 
-  /// The courier was active when they left the app; switch back on return.
-  bool _resumeOnline = false;
+  bool _inBackground = false;
+  Timer? _reminder;
+
+  void _startReminders() {
+    _reminder?.cancel();
+    _reminder = Timer.periodic(const Duration(seconds: 20), (_) {
+      if (!_c.online || _c.activeOrderId != null) return;
+      Device.notify(
+        1,
+        'ارجع إلى تطبيق علباب',
+        'أنت نشط وتستقبل الطلبات. افتح التطبيق حتى لا يفوتك أي طلب.',
+      );
+    });
+  }
+
   String? _openOrderId;
 
   Courier get _c => widget.courier;
@@ -92,27 +105,17 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    // During a delivery the courier may switch to Google Maps: stay online
-    // and keep sending the position (shown as a notification).
-    if (state == AppLifecycleState.paused &&
-        _c.online &&
-        _c.activeOrderId == null) {
-      // Left the app (or locked the screen): no offers until they return.
-      _resumeOnline = true;
-      _stopTracking();
-      _beat(online: false, quiet: true);
-    } else if (state == AppLifecycleState.resumed && _resumeOnline) {
-      _resumeOnline = false;
-      _goOnline(quiet: true);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
-              'توقف استقبال الطلبات أثناء خروجك من التطبيق، وعاد الآن. أبقِ التطبيق مفتوحاً.',
-            ),
-          ),
-        );
-      }
+    // Outside the app the courier stays online (a notification keeps the
+    // app running) and is reminded every 20 seconds to come back.
+    if (state == AppLifecycleState.paused) {
+      _inBackground = true;
+      if (_c.online && _c.activeOrderId == null) _startReminders();
+    } else if (state == AppLifecycleState.resumed) {
+      _inBackground = false;
+      _reminder?.cancel();
+      _reminder = null;
+      Device.cancelNotifications();
+      if (_c.online) _beat(online: true, quiet: true);
     }
   }
 
@@ -127,17 +130,28 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     );
     _startGps();
     Device.keepScreenOn(true);
+    Device.askNotificationPermission();
     _checkMuted();
   }
 
+  /// While online the position keeps coming even outside the app; the
+  /// notification that Android shows for it also keeps the app running so
+  /// offers still arrive.
   void _startGps() {
     _gps?.cancel();
+    final delivering = _c.activeOrderId != null;
     _gps = positionStream(
-      keepInBackground: _c.activeOrderId != null,
+      keepInBackground: true,
+      notificationTitle: delivering ? 'علباب: توصيل جارٍ' : 'علباب: أنت نشط',
+      notificationText: delivering
+          ? 'موقعك يُرسل للإدارة حتى تنتهي من الطلب'
+          : 'تستقبل الطلبات الآن. اضغط لفتح التطبيق',
     ).listen(_onPosition, onError: (_) {});
   }
 
   void _stopTracking() {
+    _reminder?.cancel();
+    _reminder = null;
     _heartbeat?.cancel();
     _heartbeat = null;
     _gps?.cancel();
@@ -267,6 +281,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       if (_rung.add(o.id)) {
         Device.tone('offer');
         Device.vibrate(700);
+        if (_inBackground) {
+          Device.notify(
+            2,
+            'طلب جديد من ${o.merchantName}',
+            'إلى ${o.zoneName} • أجرة التوصيل ${formatIqd(o.deliveryFee)}. افتح التطبيق بسرعة للقبول',
+            urgent: true,
+          );
+        }
       }
     }
   }
