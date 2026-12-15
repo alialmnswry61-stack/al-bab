@@ -1,0 +1,144 @@
+import 'dart:async';
+
+import 'package:al_bab_core/al_bab_core.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+
+/// What needs the admin's attention: signups waiting for approval and
+/// unread messages. Watches the database while the admin app is running and
+/// raises a phone notification (with sound) for each new one.
+class AdminAlerts extends ChangeNotifier {
+  AdminAlerts() {
+    _subs = [
+      _api.couriers().listen(_onCouriers),
+      _api.merchants().listen(_onMerchants),
+      _api.allMessages().listen(_onMessages),
+    ];
+    _initNotifications();
+  }
+
+  final _api = AlBabApi.instance;
+  late final List<StreamSubscription<Object?>> _subs;
+  final _plugin = FlutterLocalNotificationsPlugin();
+  bool _notificationsReady = false;
+  int _nextId = 100;
+
+  int pendingCouriers = 0;
+  int pendingMerchants = 0;
+  int unreadFromCouriers = 0;
+  int unreadFromMerchants = 0;
+  int get unreadMessages => unreadFromCouriers + unreadFromMerchants;
+
+  // Ids already known, so only new ones raise a notification. Null until the
+  // first load, which never notifies.
+  Set<String>? _pendingCourierIds, _pendingMerchantIds, _messageIds;
+  final _courierNames = <String, String>{};
+  final _merchantNames = <String, String>{};
+
+  /// Shown inside the app as well (a snackbar), set by the shell.
+  void Function(String title, String body)? onAlert;
+
+  Future<void> _initNotifications() async {
+    if (kIsWeb) return;
+    try {
+      await _plugin.initialize(
+        settings: const InitializationSettings(
+          android: AndroidInitializationSettings('@mipmap/ic_launcher'),
+        ),
+      );
+      await _plugin
+          .resolvePlatformSpecificImplementation<
+            AndroidFlutterLocalNotificationsPlugin
+          >()
+          ?.requestNotificationsPermission();
+      _notificationsReady = true;
+    } catch (_) {}
+  }
+
+  void _alert(String title, String body) {
+    onAlert?.call(title, body);
+    if (!_notificationsReady) return;
+    _plugin
+        .show(
+          id: _nextId++,
+          title: title,
+          body: body,
+          notificationDetails: const NotificationDetails(
+            android: AndroidNotificationDetails(
+              'albab_admin',
+              'تنبيهات الإدارة',
+              channelDescription: 'طلبات تسجيل جديدة ورسائل',
+              importance: Importance.high,
+              priority: Priority.high,
+            ),
+          ),
+        )
+        .catchError((_) {});
+  }
+
+  void _onCouriers(List<Courier> list) {
+    for (final c in list) {
+      _courierNames[c.id] = c.name;
+    }
+    final pending = {
+      for (final c in list)
+        if (c.status == AccountStatus.pending) c.id,
+    };
+    if (_pendingCourierIds != null) {
+      for (final id in pending.difference(_pendingCourierIds!)) {
+        _alert('طلب تسجيل مندوب جديد', '${_courierNames[id]} بانتظار الموافقة');
+      }
+    }
+    _pendingCourierIds = pending;
+    pendingCouriers = pending.length;
+    notifyListeners();
+  }
+
+  void _onMerchants(List<Merchant> list) {
+    for (final m in list) {
+      _merchantNames[m.id] = m.name;
+    }
+    final pending = {
+      for (final m in list)
+        if (m.status == AccountStatus.pending) m.id,
+    };
+    if (_pendingMerchantIds != null) {
+      for (final id in pending.difference(_pendingMerchantIds!)) {
+        _alert('طلب تسجيل محل جديد', '${_merchantNames[id]} بانتظار الموافقة');
+      }
+    }
+    _pendingMerchantIds = pending;
+    pendingMerchants = pending.length;
+    notifyListeners();
+  }
+
+  void _onMessages(List<ChatMessage> list) {
+    final fromUsers = list.where((m) => m.fromUser).toList();
+    final ids = {for (final m in fromUsers) m.id};
+    if (_messageIds != null) {
+      for (final m in fromUsers) {
+        if (_messageIds!.contains(m.id) || m.readByAdmin) continue;
+        final courier = _courierNames[m.userId];
+        final who = courier != null
+            ? 'المندوب $courier'
+            : 'محل ${_merchantNames[m.userId] ?? ''}';
+        _alert('رسالة جديدة من $who', m.body);
+      }
+    }
+    _messageIds = ids;
+    final unread = fromUsers.where((m) => !m.readByAdmin);
+    unreadFromCouriers = unread
+        .where((m) => _courierNames.containsKey(m.userId))
+        .length;
+    unreadFromMerchants = unread.length - unreadFromCouriers;
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    for (final s in _subs) {
+      s.cancel();
+    }
+    super.dispose();
+  }
+}

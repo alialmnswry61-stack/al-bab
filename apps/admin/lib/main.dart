@@ -2,6 +2,7 @@ import 'package:al_bab_core/al_bab_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'admin_alerts.dart';
 import 'screens/couriers_screen.dart';
 import 'screens/dashboard_screen.dart';
 import 'screens/merchants_screen.dart';
@@ -80,6 +81,30 @@ class AdminShell extends StatefulWidget {
 
 class _AdminShellState extends State<AdminShell> {
   int _index = 0;
+  late final _alerts = AdminAlerts()
+    ..onAlert = (title, body) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('$title\n$body', maxLines: 3),
+          duration: const Duration(seconds: 6),
+        ),
+      );
+    };
+
+  @override
+  void dispose() {
+    _alerts.dispose();
+    super.dispose();
+  }
+
+  /// Number shown on a menu item: signups waiting, or unread messages.
+  int _badge(int page) => switch (page) {
+    2 => _alerts.pendingCouriers,
+    3 => _alerts.pendingMerchants,
+    4 => _alerts.unreadMessages,
+    _ => 0,
+  };
 
   static const _pages = <(IconData, String, Widget)>[
     (Icons.dashboard, 'الرئيسية', DashboardScreen()),
@@ -94,32 +119,42 @@ class _AdminShellState extends State<AdminShell> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: Row(
-        children: [
-          NavigationRail(
-            selectedIndex: _index,
-            onDestinationSelected: (i) => setState(() => _index = i),
-            labelType: NavigationRailLabelType.all,
-            leading: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 16),
-              child: Text(
-                'علباب',
-                style: Theme.of(context).textTheme.titleLarge,
+      body: ListenableBuilder(
+        listenable: _alerts,
+        builder: (context, _) => Row(
+          children: [
+            NavigationRail(
+              selectedIndex: _index,
+              onDestinationSelected: (i) => setState(() => _index = i),
+              labelType: NavigationRailLabelType.all,
+              leading: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 16),
+                child: Text(
+                  'علباب',
+                  style: Theme.of(context).textTheme.titleLarge,
+                ),
               ),
+              trailing: IconButton(
+                tooltip: 'تسجيل الخروج',
+                onPressed: signOut,
+                icon: const Icon(Icons.logout),
+              ),
+              destinations: [
+                for (var i = 0; i < _pages.length; i++)
+                  NavigationRailDestination(
+                    icon: Badge(
+                      isLabelVisible: _badge(i) > 0,
+                      label: Text('${_badge(i)}'),
+                      child: Icon(_pages[i].$1),
+                    ),
+                    label: Text(_pages[i].$2),
+                  ),
+              ],
             ),
-            trailing: IconButton(
-              tooltip: 'تسجيل الخروج',
-              onPressed: signOut,
-              icon: const Icon(Icons.logout),
-            ),
-            destinations: [
-              for (final p in _pages)
-                NavigationRailDestination(icon: Icon(p.$1), label: Text(p.$2)),
-            ],
-          ),
-          const VerticalDivider(width: 1),
-          Expanded(child: _pages[_index].$3),
-        ],
+            const VerticalDivider(width: 1),
+            Expanded(child: _pages[_index].$3),
+          ],
+        ),
       ),
     );
   }
