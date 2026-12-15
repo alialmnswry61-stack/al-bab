@@ -4,7 +4,7 @@ import 'package:al_bab_core/al_bab_core.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../offer_alerts.dart';
+import '../device.dart';
 
 /// An incoming order with a countdown. It disappears when time runs out,
 /// when the courier answers, or when another courier accepts first.
@@ -32,10 +32,14 @@ class _OfferCardState extends State<OfferCard> {
     HapticFeedback.heavyImpact();
     _timer = Timer.periodic(const Duration(milliseconds: 250), (_) {
       final r = _remaining;
-      if (r != _left) setState(() => _left = r);
+      if (r != _left) {
+        setState(() => _left = r);
+        // Countdown sound: a beep every second, faster and sharper at the end.
+        if (r > 0) Device.tone(r <= 3 ? 'urgent' : 'tick');
+        if (r > 0 && r <= 3) Device.vibrate(150);
+      }
       if (r == 0) {
         _timer.cancel();
-        OfferAlerts.stop();
         setState(() => _hidden = true);
       }
     });
@@ -49,7 +53,6 @@ class _OfferCardState extends State<OfferCard> {
 
   Future<void> _answer(bool accept) async {
     _timer.cancel();
-    OfferAlerts.stop();
     setState(() => _hidden = true);
     final api = AlBabApi.instance;
     if (accept) {
@@ -123,8 +126,9 @@ class _OfferCardState extends State<OfferCard> {
             const SizedBox(height: 8),
             _row('المسافة إلى المحل', '${km.toStringAsFixed(1)} كم'),
             _row('التوصيل إلى', o.zoneName),
-            _row('سعر الطلب (تدفعه للمحل)', formatIqd(o.itemsPrice)),
-            _row('أجرة التوصيل', formatIqd(o.deliveryFee)),
+            _row('تدفع للمحل', formatIqd(o.itemsPrice)),
+            _row('تستلم من الزبون', formatIqd(o.itemsPrice + o.deliveryFee)),
+            _row('ربحك (أجرة التوصيل)', formatIqd(o.deliveryFee)),
             const SizedBox(height: 12),
             Row(
               children: [

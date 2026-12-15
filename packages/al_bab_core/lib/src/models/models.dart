@@ -97,7 +97,11 @@ class Courier {
       referredBy = r['referred_by'],
       referrerName = r['referrer_name'],
       referrerPhone = r['referrer_phone'],
-      referralPoints = _int(r['referral_points']);
+      referralPoints = _int(r['referral_points']),
+      locationAt = _ts(r['location_at']);
+
+  /// When the live position was last sent.
+  final DateTime? locationAt;
 
   /// Points from approved invited friends, not yet turned into balance.
   final int referralPoints;
@@ -313,4 +317,34 @@ class AppSettings {
     }
     return null;
   }
+}
+
+/// A message in an account's conversation with the administration.
+class ChatMessage {
+  ChatMessage.fromRow(DbRow r)
+    : id = r['id'],
+      userId = r['user_id'],
+      sender = r['sender'] ?? 'system',
+      body = r['body'] ?? '',
+      readByUser = r['read_by_user'] == true,
+      readByAdmin = r['read_by_admin'] == true,
+      createdAt = _ts(r['created_at']);
+
+  final String id, userId, sender, body;
+  final bool readByUser, readByAdmin;
+  final DateTime? createdAt;
+
+  bool get fromUser => sender == 'user';
+  bool get fromSystem => sender == 'system';
+}
+
+/// One point of a courier's route.
+class TrailPoint {
+  TrailPoint.fromRow(DbRow r)
+    : point = LatLngPoint.of(r)!,
+      orderId = r['order_id'],
+      at = _ts(r['at']);
+  final LatLngPoint point;
+  final String? orderId;
+  final DateTime? at;
 }

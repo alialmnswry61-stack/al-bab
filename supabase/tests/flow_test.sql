@@ -202,4 +202,36 @@ select pg_temp.as_user(:C1);
 select pg_temp.expect_error($$select reward_referrer('00000000-0000-0000-0000-0000000000c5')$$, 'permission denied');
 reset role;
 
+-- Price entered by the shop includes the delivery fee.
+select pg_temp.as_user(:M);
+select pg_temp.expect_error($$select create_order('00000000-0000-0000-0000-0000000000f1', '07711111111', 0, '', '', null, 1500)$$, 'أكبر من أجرة التوصيل');
+select create_order('00000000-0000-0000-0000-0000000000f1', '07711111111', 0, '', '', null, 10000) as o9 \gset
+select pg_temp.check((select items_price + delivery_fee from orders where id = :'o9') = 10000, 'total includes fee');
+select cancel_order(:'o9');
+
+-- Messages: help from a courier, notices from the system, replies from the admin.
+select pg_temp.as_user(:C1);
+select send_message('السلام عليكم، عندي مشكلة');
+select pg_temp.as_user(:A);
+select admin_send_message(:C1, 'وعليكم السلام، تفضل');
+set role authenticated;
+select pg_temp.as_user(:C1);
+select pg_temp.check((select count(*) from messages where sender = 'system') >= 2, 'top-up and reward notices');
+select pg_temp.check((select count(*) from messages where sender = 'admin' and not read_by_user) = 1, 'admin reply unread');
+select mark_messages_read();
+select pg_temp.check((select count(*) from messages where not read_by_user) = 0, 'marked read');
+select pg_temp.expect_error($$select post_system_message('00000000-0000-0000-0000-0000000000c1', 'x')$$, 'permission denied');
+select pg_temp.as_user(:M);
+select pg_temp.check((select count(*) from messages) = 0, 'merchant cannot read courier messages');
+
+-- Live location and route trail (admin only).
+select pg_temp.as_user(:C1);
+select courier_location(33.3160, 44.3670);
+select courier_location(33.3170, 44.3680);
+select pg_temp.check((select count(*) from courier_locations) = 0, 'courier cannot read trails');
+select pg_temp.as_user(:A);
+select pg_temp.check((select count(*) from courier_locations where courier_id = :C1) >= 1, 'trail saved');
+select pg_temp.check((select lat from couriers where id = :C1) = 33.3170, 'live position updated');
+reset role;
+
 \echo 'ALL DATABASE TESTS PASSED'

@@ -125,6 +125,52 @@ class AlBabApi {
             .toList(),
       );
 
+  /// Conversation of one account with the administration, oldest first.
+  Stream<List<ChatMessage>> messages(String userId) => db
+      .from('messages')
+      .stream(primaryKey: ['id'])
+      .eq('user_id', userId)
+      .order('created_at', ascending: true)
+      .limit(300)
+      .map((rows) => rows.map(ChatMessage.fromRow).toList());
+
+  /// Latest messages of all accounts (admin), newest first.
+  Stream<List<ChatMessage>> allMessages({int limit = 500}) => db
+      .from('messages')
+      .stream(primaryKey: ['id'])
+      .order('created_at')
+      .limit(limit)
+      .map((rows) => rows.map(ChatMessage.fromRow).toList());
+
+  Future<void> sendMessage(String body) =>
+      rpc('send_message', {'p_body': body});
+
+  Future<void> adminSendMessage(String userId, String body) =>
+      rpc('admin_send_message', {'p_user': userId, 'p_body': body});
+
+  /// Marks the conversation read: the signed-in user's own, or (admin) the
+  /// given account's.
+  Future<void> markMessagesRead([String? userId]) =>
+      rpc('mark_messages_read', {'p_user': userId});
+
+  Future<void> sendLocation(LatLngPoint p) =>
+      rpc('courier_location', {'p_lat': p.lat, 'p_lng': p.lng});
+
+  /// A courier's route since [since] (admin only), oldest first.
+  Future<List<TrailPoint>> courierTrail(
+    String courierId, {
+    required DateTime since,
+  }) async {
+    final rows = await db
+        .from('courier_locations')
+        .select('lat, lng, order_id, at')
+        .eq('courier_id', courierId)
+        .gte('at', since.toUtc().toIso8601String())
+        .order('at', ascending: true)
+        .limit(5000);
+    return [for (final r in rows) TrailPoint.fromRow(r)];
+  }
+
   Stream<List<WalletTx>> walletTransactions(
     String courierId, {
     int limit = 100,

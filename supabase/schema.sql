@@ -171,6 +171,32 @@ alter table wallet_transactions add constraint wallet_transactions_type_check
   check (type in ('topup', 'commission', 'fine', 'adjustment', 'referral_bonus'));
 create index if not exists wallet_courier_idx on wallet_transactions (courier_id, created_at desc);
 
+-- ---------- Messages between the administration and couriers/merchants ----------
+-- One conversation per account. sender: user (courier/merchant), admin, or
+-- system (automatic notices such as a wallet top-up or an invite reward).
+create table if not exists messages (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users (id) on delete cascade,
+  sender text not null check (sender in ('user', 'admin', 'system')),
+  body text not null,
+  read_by_user boolean not null default false,
+  read_by_admin boolean not null default false,
+  created_at timestamptz not null default now()
+);
+create index if not exists messages_user_idx on messages (user_id, created_at desc);
+
+-- ---------- Live courier positions (route trail for the administration) ----------
+create table if not exists courier_locations (
+  id bigint generated always as identity primary key,
+  courier_id uuid not null references couriers (id) on delete cascade,
+  order_id uuid,
+  lat double precision not null,
+  lng double precision not null,
+  at timestamptz not null default now()
+);
+create index if not exists courier_locations_idx on courier_locations (courier_id, at desc);
+alter table couriers add column if not exists location_at timestamptz;
+
 create table if not exists activity_days (
   courier_id uuid not null references couriers (id) on delete cascade,
   day date not null,        -- Baghdad calendar day
@@ -293,6 +319,7 @@ create or replace function courier_pledge() returns text language sql immutable 
 $$;
 
 drop function if exists register_courier(text, text, text, text, text, text, boolean);
+drop function if exists create_order(uuid, text, int, text, text, text);
 create or replace function register_courier(p_name text, p_national_id_front_path text,
                                             p_national_id_back_path text, p_residence_card_path text,
                                             p_selfie_path text, p_signature_path text,
@@ -414,12 +441,16 @@ begin
   return n;
 end $$;
 
+-- p_total_price (preferred): what the customer pays in total, delivery fee
+-- included; the courier pays the shop that total minus the fee.
+-- p_items_price (older apps): the shop's price without the fee.
 create or replace function create_order(p_zone_id uuid, p_customer_phone text, p_items_price int,
                                         p_customer_address text default '', p_notes text default '',
-                                        p_receipt_photo_path text default null)
+                                        p_receipt_photo_path text default null,
+                                        p_total_price int default null)
 returns uuid language plpgsql security definer set search_path = public as $$
 declare uid uuid := require_role('merchant'); m merchants%rowtype; z zones%rowtype;
-        km double precision; fee int; phone text; new_id uuid;
+        km double precision; fee int; phone text; new_id uuid; items int := p_items_price;
 begin
   select * into m from merchants where id = uid;
   if m.status is distinct from 'active' then perform fail('الحساب غير مفعّل من الإدارة'); end if;
@@ -430,7 +461,13 @@ begin
   if fee is null then perform fail('المنطقة خارج نطاق التوصيل'); end if;
   phone := normalize_phone(p_customer_phone);
   if phone is null then perform fail('رقم الزبون غير صحيح'); end if;
-  if p_items_price is null or p_items_price < 0 then perform fail('سعر الطلب غير صحيح'); end if;
+  if p_total_price is not null then
+    if p_total_price <= fee then
+      perform fail('السعر الكامل يجب أن يكون أكبر من أجرة التوصيل (' || fee || ' دينار)');
+    end if;
+    items := p_total_price - fee;
+  end if;
+  if items is null or items < 0 then perform fail('سعر الطلب غير صحيح'); end if;
   if p_receipt_photo_path is not null and not storage_path_ok(p_receipt_photo_path) then
     perform fail('صورة الوصل غير صحيحة');
   end if;
@@ -439,7 +476,7 @@ begin
                       customer_phone, customer_address, zone_id, zone_name, zone_lat, zone_lng,
                       distance_km, items_price, delivery_fee, receipt_photo_path, notes)
   values (uid, m.name, m.phone, m.lat, m.lng, phone, left(coalesce(p_customer_address, ''), 300),
-          z.id, z.name, z.lat, z.lng, round(km::numeric, 1), p_items_price, fee,
+          z.id, z.name, z.lat, z.lng, round(km::numeric, 1), items, fee,
           p_receipt_photo_path, left(coalesce(p_notes, ''), 500))
   returning id into new_id;
   perform run_dispatch_round(new_id);
@@ -619,6 +656,8 @@ begin
     where courier_id = c.id and day = d;
     n := n + 1;
   end loop;
+  -- Route trails are kept for 7 days.
+  delete from courier_locations where at < now() - interval '7 days';
   return n;
 end $$;
 
@@ -638,7 +677,11 @@ begin
   if ref_id is null then return; end if;
   update couriers set referral_points = referral_points + greatest(s.referral_points_per_invite, 0)
   where id = ref_id returning referral_points into pts;
-  if pts is null or s.referral_points_threshold < 1 or pts < s.referral_points_threshold then return; end if;
+  if pts is null or s.referral_points_threshold < 1 or pts < s.referral_points_threshold then
+    perform post_system_message(ref_id, 'حصلت على ' || s.referral_points_per_invite
+      || ' نقاط لأن صديقك تم تفعيله. مجموع نقاطك الآن ' || coalesce(pts, 0) || ' من ' || s.referral_points_threshold || '.');
+    return;
+  end if;
   n := pts / s.referral_points_threshold;
   update couriers set referral_points = referral_points - n * s.referral_points_threshold,
     balance = balance + n * s.referral_reward_amount
@@ -646,6 +689,8 @@ begin
   if n * s.referral_reward_amount > 0 then
     insert into wallet_transactions (courier_id, type, amount, balance_after, note)
     values (ref_id, 'referral_bonus', n * s.referral_reward_amount, bal, 'مكافأة دعوة الأصدقاء');
+    perform post_system_message(ref_id, 'مبروك! تم شحن محفظتك بمبلغ ' || (n * s.referral_reward_amount)
+      || ' دينار لأنك حققت الهدف وجمعت ' || (n * s.referral_points_threshold) || ' نقطة من دعوة أصدقائك.');
   end if;
 end $$;
 
@@ -684,6 +729,7 @@ begin
   if not found then perform fail('المندوب غير موجود'); end if;
   insert into wallet_transactions (courier_id, type, amount, balance_after, method, reference, created_by)
   values (p_courier, 'topup', p_amount, bal, p_method, left(coalesce(p_reference, ''), 100), admin_id);
+  perform post_system_message(p_courier, 'تم شحن محفظتك بمبلغ ' || p_amount || ' دينار. رصيدك الآن ' || bal || ' دينار.');
   return bal;
 end $$;
 
@@ -742,6 +788,63 @@ revoke execute on function make_admin(text) from public, anon, authenticated;
 revoke execute on function reward_referrer(uuid) from public, anon, authenticated;
 
 -- =====================================================================
+-- Messages and live location
+-- =====================================================================
+create or replace function post_system_message(p_user uuid, p_body text) returns void
+language sql security definer set search_path = public as $$
+  insert into messages (user_id, sender, body, read_by_admin) values (p_user, 'system', p_body, true)
+$$;
+
+-- Courier or merchant writes to the administration ("help").
+create or replace function send_message(p_body text) returns void
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := auth.uid();
+begin
+  if uid is null or my_role() not in ('courier', 'merchant') then perform fail('يجب تسجيل الدخول'); end if;
+  if coalesce(trim(p_body), '') = '' then perform fail('اكتب رسالتك'); end if;
+  insert into messages (user_id, sender, body, read_by_user) values (uid, 'user', left(trim(p_body), 1000), true);
+end $$;
+
+create or replace function admin_send_message(p_user uuid, p_body text) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  perform require_role('admin');
+  if coalesce(trim(p_body), '') = '' then perform fail('اكتب الرسالة'); end if;
+  insert into messages (user_id, sender, body, read_by_admin) values (p_user, 'admin', left(trim(p_body), 1000), true);
+end $$;
+
+-- The signed-in user (or, for the admin, the given account's conversation)
+-- has read the messages.
+create or replace function mark_messages_read(p_user uuid default null) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if p_user is null then
+    update messages set read_by_user = true where user_id = auth.uid() and not read_by_user;
+  else
+    perform require_role('admin');
+    update messages set read_by_admin = true where user_id = p_user and not read_by_admin;
+  end if;
+end $$;
+
+-- Live position from the courier app (every few seconds while online). It
+-- moves the courier's dot for the administration and adds to the route
+-- trail; it does not count working hours (courier_heartbeat does).
+create or replace function courier_location(p_lat double precision, p_lng double precision) returns void
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := require_role('courier'); c couriers%rowtype; last courier_locations%rowtype;
+begin
+  if p_lat is null or p_lng is null or abs(p_lat) > 90 or abs(p_lng) > 180 then return; end if;
+  select * into c from couriers where id = uid;
+  if c.status <> 'active' then return; end if;
+  update couriers set lat = p_lat, lng = p_lng, location_at = now() where id = uid;
+  select * into last from courier_locations where courier_id = uid order by at desc limit 1;
+  if last.id is null or (last.at < now() - interval '5 seconds'
+     and (distance_km(last.lat, last.lng, p_lat, p_lng) >= 0.015 or last.at < now() - interval '2 minutes')) then
+    insert into courier_locations (courier_id, order_id, lat, lng) values (uid, c.active_order_id, p_lat, p_lng);
+  end if;
+end $$;
+
+-- =====================================================================
 -- Row level security: read-only access for the right people.
 -- =====================================================================
 alter table settings enable row level security;
@@ -753,6 +856,14 @@ alter table orders enable row level security;
 alter table offers enable row level security;
 alter table wallet_transactions enable row level security;
 alter table activity_days enable row level security;
+alter table messages enable row level security;
+alter table courier_locations enable row level security;
+
+drop policy if exists read_messages on messages;
+create policy read_messages on messages for select to authenticated using (user_id = auth.uid() or is_admin());
+
+drop policy if exists read_courier_locations on courier_locations;
+create policy read_courier_locations on courier_locations for select to authenticated using (is_admin());
 
 drop policy if exists read_settings on settings;
 create policy read_settings on settings for select to authenticated using (true);
@@ -800,3 +911,4 @@ revoke execute on function dispatch_tick() from public, anon, authenticated;
 revoke execute on function daily_activity_review(date) from public, anon, authenticated;
 revoke execute on function make_admin(text) from public, anon, authenticated;
 revoke execute on function reward_referrer(uuid) from public, anon, authenticated;
+revoke execute on function post_system_message(uuid, text) from public, anon, authenticated;

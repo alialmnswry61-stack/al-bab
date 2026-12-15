@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
@@ -28,6 +29,32 @@ Future<LatLngPoint?> currentPosition() async {
   }
 }
 
+/// Live GPS position, a new value every [distanceM] meters of movement.
+/// Ask for permission first with [currentPosition]. With [keepInBackground]
+/// (Android) a notification keeps the position coming while another app,
+/// such as Google Maps, is on screen.
+Stream<LatLngPoint> positionStream({
+  int distanceM = 10,
+  bool keepInBackground = false,
+}) => Geolocator.getPositionStream(
+  locationSettings:
+      keepInBackground && defaultTargetPlatform == TargetPlatform.android
+      ? AndroidSettings(
+          accuracy: LocationAccuracy.high,
+          distanceFilter: distanceM,
+          foregroundNotificationConfig: const ForegroundNotificationConfig(
+            notificationTitle: 'علباب: توصيل جارٍ',
+            notificationText: 'موقعك يُرسل للإدارة حتى تنتهي من الطلب',
+            notificationChannelName: 'التوصيل الجاري',
+            enableWakeLock: true,
+          ),
+        )
+      : LocationSettings(
+          accuracy: LocationAccuracy.high,
+          distanceFilter: distanceM,
+        ),
+).map((p) => LatLngPoint(p.latitude, p.longitude));
+
 LatLng toLatLng(LatLngPoint p) => LatLng(p.lat, p.lng);
 
 /// Opens Google Maps (app or site) with directions to [p].
@@ -53,11 +80,15 @@ class MapPin {
     this.color = Colors.red,
     this.icon = Icons.location_pin,
     this.label,
+    this.onTap,
   });
   final LatLngPoint point;
   final Color color;
   final IconData icon;
   final String? label;
+
+  /// When set, tapping the pin calls this instead of showing the label.
+  final VoidCallback? onTap;
 }
 
 /// OpenStreetMap map (free, no key needed) with pins.
@@ -68,11 +99,15 @@ class AlBabMap extends StatelessWidget {
     this.pins = const [],
     this.zoom = 13,
     this.controller,
+    this.lines = const [],
   });
   final LatLngPoint center;
   final List<MapPin> pins;
   final double zoom;
   final MapController? controller;
+
+  /// Routes drawn on the map (for example a courier's trail).
+  final List<List<LatLngPoint>> lines;
 
   @override
   Widget build(BuildContext context) {
@@ -84,6 +119,17 @@ class AlBabMap extends StatelessWidget {
           urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
           userAgentPackageName: 'iq.albab.app',
         ),
+        if (lines.isNotEmpty)
+          PolylineLayer(
+            polylines: [
+              for (final line in lines)
+                Polyline(
+                  points: [for (final p in line) toLatLng(p)],
+                  strokeWidth: 5,
+                  color: Colors.blue.withValues(alpha: 0.75),
+                ),
+            ],
+          ),
         MarkerLayer(
           markers: [
             for (final p in pins)
@@ -92,27 +138,16 @@ class AlBabMap extends StatelessWidget {
                 width: 120,
                 height: 64,
                 alignment: Alignment.topCenter,
-                child: Tooltip(
-                  message: p.label ?? '',
-                  triggerMode: TooltipTriggerMode.tap,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (p.label != null)
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 4),
-                          color: Colors.white.withValues(alpha: 0.85),
-                          child: Text(
-                            p.label!,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 11),
-                          ),
-                        ),
-                      Icon(p.icon, color: p.color, size: 32),
-                    ],
-                  ),
-                ),
+                child: p.onTap != null
+                    ? GestureDetector(
+                        onTap: p.onTap,
+                        child: _PinBody(pin: p),
+                      )
+                    : Tooltip(
+                        message: p.label ?? '',
+                        triggerMode: TooltipTriggerMode.tap,
+                        child: _PinBody(pin: p),
+                      ),
               ),
           ],
         ),
@@ -181,6 +216,32 @@ class _LocationPickerScreenState extends State<LocationPickerScreen> {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _PinBody extends StatelessWidget {
+  const _PinBody({required this.pin});
+  final MapPin pin;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (pin.label != null)
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            color: Colors.white.withValues(alpha: 0.85),
+            child: Text(
+              pin.label!,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 11),
+            ),
+          ),
+        Icon(pin.icon, color: pin.color, size: 32),
+      ],
     );
   }
 }
