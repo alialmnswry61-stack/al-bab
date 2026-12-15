@@ -24,7 +24,7 @@ class AdminApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'علباب - الإدارة',
+      title: 'QWK - الإدارة',
       debugShowCheckedModeBanner: false,
       theme: albabTheme(),
       locale: albabLocale,
@@ -132,9 +132,9 @@ class _AdminShellState extends State<AdminShell> {
               labelType: NavigationRailLabelType.all,
               leading: Padding(
                 padding: const EdgeInsets.symmetric(vertical: 16),
-                child: Text(
-                  'علباب',
-                  style: Theme.of(context).textTheme.titleLarge,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(12),
+                  child: Image.asset('assets/icon.png', width: 56),
                 ),
               ),
               trailing: IconButton(

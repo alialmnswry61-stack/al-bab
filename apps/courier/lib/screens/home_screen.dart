@@ -47,7 +47,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       if (!_c.online || _c.activeOrderId != null) return;
       Device.notify(
         1,
-        'ارجع إلى تطبيق علباب',
+        'ارجع إلى تطبيق QWK',
         'أنت نشط وتستقبل الطلبات. افتح التطبيق حتى لا يفوتك أي طلب.',
       );
     });
@@ -142,7 +142,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final delivering = _c.activeOrderId != null;
     _gps = positionStream(
       keepInBackground: true,
-      notificationTitle: delivering ? 'علباب: توصيل جارٍ' : 'علباب: أنت نشط',
+      notificationTitle: delivering ? 'QWK: توصيل جارٍ' : 'QWK: أنت نشط',
       notificationText: delivering
           ? 'موقعك يُرسل للإدارة حتى تنتهي من الطلب'
           : 'تستقبل الطلبات الآن. اضغط لفتح التطبيق',
@@ -879,7 +879,7 @@ class _Menu extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisAlignment: MainAxisAlignment.end,
               children: [
-                const AlBabLogo(size: 48, showName: false),
+                const AlBabLogo(size: 56),
                 const SizedBox(height: 8),
                 Text(
                   courier.name,
@@ -950,7 +950,7 @@ class LockedScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('علباب'),
+        title: const Text('QWK'),
         actions: [
           IconButton(onPressed: signOut, icon: const Icon(Icons.logout)),
         ],

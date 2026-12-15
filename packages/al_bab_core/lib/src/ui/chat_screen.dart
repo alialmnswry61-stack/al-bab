@@ -140,7 +140,7 @@ class _ChatScreenState extends State<ChatScreen> {
         ? theme.colorScheme.primaryContainer
         : theme.colorScheme.surfaceContainerHighest;
     final who = switch (m.sender) {
-      'system' => 'إشعار من علباب',
+      'system' => 'إشعار من QWK',
       'admin' => 'الإدارة',
       _ => widget.asAdmin ? widget.title : 'أنت',
     };

@@ -1,4 +1,4 @@
-/// Shared code for the merchant, courier and admin apps of Al-Bab (علباب).
+/// Shared code for the merchant, courier and admin apps of Al-Bab (QWK).
 library;
 
 export 'src/api.dart';

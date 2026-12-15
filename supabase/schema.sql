@@ -1,5 +1,5 @@
 -- =====================================================================
--- علباب (Al-Bab) — database, rules and business logic for Supabase.
+-- QWK (Al-Bab) — database, rules and business logic for Supabase.
 -- Run this whole file once in Supabase: SQL Editor -> New query -> Run.
 -- Then run platform.sql (storage, realtime, timers).
 --
@@ -335,7 +335,7 @@ begin
 end $$;
 
 create or replace function courier_pledge() returns text language sql immutable as $$
-  select 'أتعهد بأن صاحب تطبيق علباب غير مسؤول قانونياً وعشائرياً عن أي حادث أتعرض له أثناء العمل، وأتحمل مسؤولية ذلك بالكامل.'::text
+  select 'أتعهد بأن صاحب تطبيق QWK غير مسؤول قانونياً وعشائرياً عن أي حادث أتعرض له أثناء العمل، وأتحمل مسؤولية ذلك بالكامل.'::text
 $$;
 
 drop function if exists register_courier(text, text, text, text, text, text, boolean);

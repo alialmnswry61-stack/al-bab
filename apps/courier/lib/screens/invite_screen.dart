@@ -25,7 +25,7 @@ class _InviteScreenState extends State<InviteScreen> {
     final link = courierAppDownloadUrl.isEmpty
         ? ''
         : '\nحمّل التطبيق من هنا: $courierAppDownloadUrl';
-    return 'اشتغل وياي مندوب توصيل في تطبيق علباب 🛵\n'
+    return 'اشتغل وياي مندوب توصيل في تطبيق QWK 🛵\n'
         'عند التسجيل اكتب رقمي في خانة "رقم صديقك الذي دعاك": $_code'
         '$link';
   }

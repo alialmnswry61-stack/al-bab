@@ -1,7 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
-/// The Al-Bab (علباب, "the door") logo: an arched door with a delivery
-/// scooter riding out of it, and the app's name.
+/// The QWK logo of the running app (each app ships its own
+/// `assets/logo.png`). [size] is the logo's height. Falls back to a drawn
+/// logo if the asset is missing.
 class AlBabLogo extends StatelessWidget {
   const AlBabLogo({super.key, this.size = 120, this.showName = true});
   final double size;
@@ -9,6 +10,15 @@ class AlBabLogo extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    return Image.asset(
+      'assets/logo.png',
+      height: size,
+      fit: BoxFit.contain,
+      errorBuilder: (context, _, _) => _drawn(context),
+    );
+  }
+
+  Widget _drawn(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -56,7 +66,7 @@ class AlBabLogo extends StatelessWidget {
         if (showName) ...[
           SizedBox(height: size * 0.08),
           Text(
-            'عَلباب',
+            'QWK',
             style: TextStyle(
               fontSize: size * 0.3,
               fontWeight: FontWeight.w900,

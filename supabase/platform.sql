@@ -1,5 +1,5 @@
 -- =====================================================================
--- علباب — Supabase platform setup. Run after schema.sql.
+-- QWK — Supabase platform setup. Run after schema.sql.
 -- Storage for photos, live updates for the apps, and the two timers.
 -- =====================================================================
 

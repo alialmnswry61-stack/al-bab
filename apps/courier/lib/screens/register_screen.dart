@@ -17,7 +17,7 @@ class RegisterCourierScreen extends StatefulWidget {
 
 /// Must match courier_pledge() in supabase/schema.sql.
 const courierPledge =
-    'أتعهد بأن صاحب تطبيق علباب غير مسؤول قانونياً وعشائرياً '
+    'أتعهد بأن صاحب تطبيق QWK غير مسؤول قانونياً وعشائرياً '
     'عن أي حادث أتعرض له أثناء العمل، وأتحمل مسؤولية ذلك بالكامل.';
 
 class _RegisterCourierScreenState extends State<RegisterCourierScreen> {

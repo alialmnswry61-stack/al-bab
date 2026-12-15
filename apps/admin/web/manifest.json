@@ -1,6 +1,6 @@
 {
-    "name": "albab_admin",
-    "short_name": "albab_admin",
+    "name": "QWK للإدارة",
+    "short_name": "QWK",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#0175C2",

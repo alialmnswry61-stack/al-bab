@@ -36,7 +36,7 @@ Future<LatLngPoint?> currentPosition() async {
 Stream<LatLngPoint> positionStream({
   int distanceM = 10,
   bool keepInBackground = false,
-  String notificationTitle = 'علباب',
+  String notificationTitle = 'QWK',
   String notificationText = 'التطبيق يعمل',
 }) => Geolocator.getPositionStream(
   locationSettings:

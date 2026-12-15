@@ -17,7 +17,7 @@ class MerchantApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'علباب - النشاط التجاري',
+      title: 'QWK - النشاط التجاري',
       debugShowCheckedModeBanner: false,
       theme: albabTheme(),
       locale: albabLocale,
@@ -68,7 +68,7 @@ class AuthGate extends StatelessWidget {
               ),
               _ => AccountStatusScreen(
                 title: 'الحساب ${accountStatusLabel(account.status)}',
-                message: 'تواصل مع إدارة علباب.',
+                message: 'تواصل مع إدارة QWK.',
                 onSignOut: signOut,
               ),
             };

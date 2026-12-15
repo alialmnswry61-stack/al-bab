@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../format.dart';
+import 'logo.dart';
 
 /// Phone number + password. New users create an account on the same screen.
 /// To work without an SMS provider, the account is stored in Supabase as an
@@ -82,11 +83,7 @@ class _PhoneLoginScreenState extends State<PhoneLoginScreen> {
               padding: const EdgeInsets.all(24),
               shrinkWrap: true,
               children: [
-                Text(
-                  'علباب',
-                  textAlign: TextAlign.center,
-                  style: Theme.of(context).textTheme.displaySmall,
-                ),
+                const AlBabLogo(size: 110),
                 const SizedBox(height: 8),
                 Text(
                   widget.title,
