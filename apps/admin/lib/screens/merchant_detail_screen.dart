@@ -66,6 +66,10 @@ class MerchantDetailScreen extends StatelessWidget {
                   onPressed: () => callPhone(m.phone),
                 ),
               ),
+              ListTile(
+                leading: const Icon(Icons.email),
+                title: Text(m.email ?? 'لم يضف بريداً إلكترونياً'),
+              ),
               if (m.address.isNotEmpty)
                 ListTile(
                   leading: const Icon(Icons.place),

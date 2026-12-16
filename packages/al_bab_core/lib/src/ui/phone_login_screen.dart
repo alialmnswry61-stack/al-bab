@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../format.dart';
+import 'email_screens.dart';
 import 'logo.dart';
 
 /// Phone number + password. New users create an account on the same screen.
@@ -24,10 +25,14 @@ class _PhoneLoginScreenState extends State<PhoneLoginScreen> {
   final _phone = TextEditingController();
   final _password = TextEditingController();
   bool _newAccount = false;
+
+  /// Sign in with the email added to the account instead of the phone.
+  bool _useEmail = false;
   bool _busy = false;
   String? _error;
 
   Future<void> _submit() async {
+    if (_useEmail && !_newAccount) return _submitEmail();
     final phone = normalizeIraqiPhone(_phone.text);
     if (phone == null) {
       return setState(
@@ -58,7 +63,9 @@ class _PhoneLoginScreenState extends State<PhoneLoginScreen> {
     } on AuthException catch (e) {
       setState(
         () => _error = switch (e.code) {
-          'invalid_credentials' => 'الرقم أو كلمة المرور غير صحيحة',
+          'invalid_credentials' =>
+            'الرقم أو كلمة المرور غير صحيحة. إذا أضفت بريداً إلكترونياً '
+                'لحسابك، اختر "الدخول بالبريد الإلكتروني"',
           'user_already_exists' ||
           'email_exists' => 'هذا الرقم مسجل، اختر "لدي حساب"',
           'email_not_confirmed' => 'أوقف "Confirm email" في إعدادات Supabase',
@@ -72,8 +79,30 @@ class _PhoneLoginScreenState extends State<PhoneLoginScreen> {
     }
   }
 
+  Future<void> _submitEmail() async {
+    final email = _phone.text.trim().toLowerCase();
+    if (!email.contains('@')) {
+      return setState(() => _error = 'اكتب بريدك الإلكتروني');
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await Supabase.instance.client.auth.signInWithPassword(
+        email: email,
+        password: _password.text,
+      );
+    } catch (e) {
+      setState(() => _error = authErrorMessage(e));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
+    final byEmail = _useEmail && !_newAccount;
     return Scaffold(
       body: SafeArea(
         child: Center(
@@ -104,12 +133,15 @@ class _PhoneLoginScreenState extends State<PhoneLoginScreen> {
                 ),
                 const SizedBox(height: 16),
                 TextField(
+                  key: ValueKey(byEmail),
                   controller: _phone,
-                  keyboardType: TextInputType.phone,
+                  keyboardType: byEmail
+                      ? TextInputType.emailAddress
+                      : TextInputType.phone,
                   textDirection: TextDirection.ltr,
-                  decoration: const InputDecoration(
-                    labelText: 'رقم الهاتف',
-                    hintText: '07xx xxx xxxx',
+                  decoration: InputDecoration(
+                    labelText: byEmail ? 'البريد الإلكتروني' : 'رقم الهاتف',
+                    hintText: byEmail ? 'name@gmail.com' : '07xx xxx xxxx',
                   ),
                 ),
                 const SizedBox(height: 12),
@@ -125,6 +157,32 @@ class _PhoneLoginScreenState extends State<PhoneLoginScreen> {
                   onPressed: _busy ? null : _submit,
                   child: Text(_newAccount ? 'إنشاء الحساب' : 'دخول'),
                 ),
+                if (!_newAccount) ...[
+                  TextButton.icon(
+                    onPressed: () => setState(() {
+                      _useEmail = !_useEmail;
+                      _phone.clear();
+                      _error = null;
+                    }),
+                    icon: Icon(byEmail ? Icons.phone : Icons.email),
+                    label: Text(
+                      byEmail
+                          ? 'الدخول برقم الهاتف'
+                          : 'الدخول بالبريد الإلكتروني',
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => ForgotPasswordScreen(
+                          email: byEmail ? _phone.text.trim() : null,
+                        ),
+                      ),
+                    ),
+                    child: const Text('نسيت كلمة المرور؟'),
+                  ),
+                ],
                 if (_error != null)
                   Padding(
                     padding: const EdgeInsets.only(top: 12),

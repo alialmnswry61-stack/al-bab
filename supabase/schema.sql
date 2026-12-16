@@ -33,6 +33,9 @@ alter table settings add column if not exists qi_card_number text not null defau
 -- New couriers and shops are activated as soon as the automatic checks pass;
 -- the admin reviews them afterwards. Off = wait for the admin as before.
 alter table settings add column if not exists auto_approve boolean not null default true;
+-- Every account must add and verify an email before using the app (turn on
+-- after Gmail SMTP is set up in Supabase).
+alter table settings add column if not exists require_email boolean not null default false;
 insert into settings (id) values (1) on conflict do nothing;
 
 -- ---------- Accounts ----------
@@ -98,6 +101,9 @@ alter table couriers add column if not exists doc_hashes text[] not null default
 alter table couriers add column if not exists reviewed boolean not null default true;
 alter table couriers add column if not exists reviewed_at timestamptz;
 alter table merchants add column if not exists reviewed boolean not null default true;
+alter table couriers add column if not exists email text;
+alter table merchants add column if not exists email text;
+alter table profiles add column if not exists email text;
 alter table merchants add column if not exists reviewed_at timestamptz;
 alter table couriers drop constraint if exists couriers_status_check;
 alter table couriers add constraint couriers_status_check
@@ -913,7 +919,8 @@ begin
     referral_reward_amount = coalesce((p->>'referral_reward_amount')::int, referral_reward_amount),
     zain_cash_number = coalesce(nullif(trim(p->>'zain_cash_number'), ''), zain_cash_number),
     qi_card_number = coalesce(nullif(trim(p->>'qi_card_number'), ''), qi_card_number),
-    auto_approve = coalesce((p->>'auto_approve')::boolean, auto_approve)
+    auto_approve = coalesce((p->>'auto_approve')::boolean, auto_approve),
+    require_email = coalesce((p->>'require_email')::boolean, require_email)
   where id = 1;
   if exists (select 1 from settings where commission_per_order < 0 or min_top_up < 0 or offer_timeout_sec < 3
              or min_daily_online_hours < 0 or warnings_before_fine < 1 or fine_amount < 0
@@ -976,12 +983,26 @@ begin
   end if;
 end $$;
 
-create or replace function set_courier_photo(p_path text) returns void
-language plpgsql security definer set search_path = public as $$
-declare uid uuid := require_role('courier');
+-- The courier's photo is the one selfie taken with the camera at signup and
+-- can't be changed from the app (the admin can ask for a new one with a
+-- change request). Earlier changed photos are dropped.
+drop function if exists set_courier_photo(text);
+update couriers set photo_path = null where photo_path is not null;
+
+-- Real email address of the account (shown to the admin). The app verifies
+-- it with a code sent by Supabase Auth, which then becomes the login email;
+-- this copies it to the account rows.
+create or replace function sync_my_email() returns text
+language plpgsql security definer set search_path = public, auth as $$
+declare uid uuid := auth.uid(); e text;
 begin
-  if not storage_path_ok(p_path) then perform fail('الصورة غير صحيحة'); end if;
-  update couriers set photo_path = p_path where id = uid;
+  if uid is null then perform fail('يجب تسجيل الدخول'); end if;
+  select lower(email) into e from auth.users where id = uid;
+  if e is null or e like '%@phone.albab.app' then return null; end if;
+  update profiles set email = e where id = uid;
+  update couriers set email = e where id = uid;
+  update merchants set email = e where id = uid;
+  return e;
 end $$;
 
 -- Shop settings: name and photo. Earlier orders keep the name they had.

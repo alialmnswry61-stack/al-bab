@@ -39,40 +39,42 @@ class AuthGate extends StatelessWidget {
       builder: (context, _) {
         final user = Supabase.instance.client.auth.currentUser;
         if (user == null) return const PhoneLoginScreen(title: 'دخول المناديب');
-        return StreamBuilder<Courier?>(
+        return EmailGate(
           key: ValueKey(user.id),
-          stream: AlBabApi.instance.courier(user.id),
-          builder: (context, snap) {
-            if (snap.hasError) {
-              return AccountStatusScreen(
-                title: 'تعذر الاتصال',
-                message: '${snap.error}',
-                onSignOut: signOut,
-              );
-            }
-            if (snap.connectionState == ConnectionState.waiting) {
-              return const Scaffold(
-                body: Center(child: CircularProgressIndicator()),
-              );
-            }
-            final account = snap.data;
-            if (account == null) return const RegisterCourierScreen();
-            return switch (account.status) {
-              AccountStatus.active => HomeScreen(courier: account),
-              AccountStatus.needs_changes => FixInfoScreen(courier: account),
-              AccountStatus.pending => const AccountStatusScreen(
-                title: 'طلبك قيد المراجعة',
-                message:
-                    'تراجع الإدارة صور البطاقات والتعهد، ثم يُفعَّل حسابك.',
-                onSignOut: signOut,
-              ),
-              _ => AccountStatusScreen(
-                title: 'الحساب ${accountStatusLabel(account.status)}',
-                message: 'تواصل مع إدارة QWK.',
-                onSignOut: signOut,
-              ),
-            };
-          },
+          child: StreamBuilder<Courier?>(
+            stream: AlBabApi.instance.courier(user.id),
+            builder: (context, snap) {
+              if (snap.hasError) {
+                return AccountStatusScreen(
+                  title: 'تعذر الاتصال',
+                  message: '${snap.error}',
+                  onSignOut: signOut,
+                );
+              }
+              if (snap.connectionState == ConnectionState.waiting) {
+                return const Scaffold(
+                  body: Center(child: CircularProgressIndicator()),
+                );
+              }
+              final account = snap.data;
+              if (account == null) return const RegisterCourierScreen();
+              return switch (account.status) {
+                AccountStatus.active => HomeScreen(courier: account),
+                AccountStatus.needs_changes => FixInfoScreen(courier: account),
+                AccountStatus.pending => const AccountStatusScreen(
+                  title: 'طلبك قيد المراجعة',
+                  message:
+                      'تراجع الإدارة صور البطاقات والتعهد، ثم يُفعَّل حسابك.',
+                  onSignOut: signOut,
+                ),
+                _ => AccountStatusScreen(
+                  title: 'الحساب ${accountStatusLabel(account.status)}',
+                  message: 'تواصل مع إدارة QWK.',
+                  onSignOut: signOut,
+                ),
+              };
+            },
+          ),
         );
       },
     );

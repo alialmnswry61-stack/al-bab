@@ -67,7 +67,11 @@ class Merchant {
       status = _status(r['status']),
       statusNote = r['status_note'] ?? '',
       reviewed = r['reviewed'] != false,
+      email = r['email'],
       createdAt = _ts(r['created_at']);
+
+  /// Verified email, if the owner added one.
+  final String? email;
 
   /// The admin's note, for example what to correct.
   final String statusNote;
@@ -113,7 +117,11 @@ class Courier {
       reviewed = r['reviewed'] != false,
       nationalIdNumber = r['national_id_number'],
       residenceCardNumber = r['residence_card_number'],
+      email = r['email'],
       photoPath = r['photo_path'];
+
+  /// Verified email, if the courier added one.
+  final String? email;
 
   /// The admin's note, for example what to correct.
   final String statusNote;
@@ -311,6 +319,7 @@ class AppSettings {
       zainCashNumber = r?['zain_cash_number'] ?? '07808799567',
       qiCardNumber = r?['qi_card_number'] ?? '07808799567',
       autoApprove = r?['auto_approve'] != false,
+      requireEmail = r?['require_email'] == true,
       feeBands =
           ((r?['fee_bands'] as List?) ??
                   const [
@@ -339,6 +348,9 @@ class AppSettings {
 
   /// New couriers and shops are activated right after the automatic checks.
   final bool autoApprove;
+
+  /// Every account must add a verified email before using the app.
+  final bool requireEmail;
 
   /// Numbers couriers send top-up money to.
   final String zainCashNumber, qiCardNumber;

@@ -41,39 +41,41 @@ class AuthGate extends StatelessWidget {
         if (user == null) {
           return const PhoneLoginScreen(title: 'دخول أصحاب المطاعم والمحلات');
         }
-        return StreamBuilder<Merchant?>(
+        return EmailGate(
           key: ValueKey(user.id),
-          stream: AlBabApi.instance.merchant(user.id),
-          builder: (context, snap) {
-            if (snap.hasError) {
-              return AccountStatusScreen(
-                title: 'تعذر الاتصال',
-                message: '${snap.error}',
-                onSignOut: signOut,
-              );
-            }
-            if (snap.connectionState == ConnectionState.waiting) {
-              return const Scaffold(
-                body: Center(child: CircularProgressIndicator()),
-              );
-            }
-            final account = snap.data;
-            if (account == null) return const RegisterMerchantScreen();
-            return switch (account.status) {
-              AccountStatus.active => HomeScreen(merchant: account),
-              AccountStatus.needs_changes => FixInfoScreen(merchant: account),
-              AccountStatus.pending => const AccountStatusScreen(
-                title: 'حسابك قيد المراجعة',
-                message: 'سيتم تفعيل حسابك بعد موافقة الإدارة.',
-                onSignOut: signOut,
-              ),
-              _ => AccountStatusScreen(
-                title: 'الحساب ${accountStatusLabel(account.status)}',
-                message: 'تواصل مع إدارة QWK.',
-                onSignOut: signOut,
-              ),
-            };
-          },
+          child: StreamBuilder<Merchant?>(
+            stream: AlBabApi.instance.merchant(user.id),
+            builder: (context, snap) {
+              if (snap.hasError) {
+                return AccountStatusScreen(
+                  title: 'تعذر الاتصال',
+                  message: '${snap.error}',
+                  onSignOut: signOut,
+                );
+              }
+              if (snap.connectionState == ConnectionState.waiting) {
+                return const Scaffold(
+                  body: Center(child: CircularProgressIndicator()),
+                );
+              }
+              final account = snap.data;
+              if (account == null) return const RegisterMerchantScreen();
+              return switch (account.status) {
+                AccountStatus.active => HomeScreen(merchant: account),
+                AccountStatus.needs_changes => FixInfoScreen(merchant: account),
+                AccountStatus.pending => const AccountStatusScreen(
+                  title: 'حسابك قيد المراجعة',
+                  message: 'سيتم تفعيل حسابك بعد موافقة الإدارة.',
+                  onSignOut: signOut,
+                ),
+                _ => AccountStatusScreen(
+                  title: 'الحساب ${accountStatusLabel(account.status)}',
+                  message: 'تواصل مع إدارة QWK.',
+                  onSignOut: signOut,
+                ),
+              };
+            },
+          ),
         );
       },
     );

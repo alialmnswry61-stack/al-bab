@@ -234,11 +234,11 @@ class _RegisterCourierScreenState extends State<RegisterCourierScreen> {
                           ? const Icon(Icons.chevron_left)
                           : const Icon(Icons.check_circle, color: Colors.green),
                       onTap: () => _take(e.key, e.value.$2),
-                      onLongPress: () => _take(e.key, ImageSource.gallery),
                     ),
                   ),
                 const Text(
-                  'اضغط لالتقاط صورة، أو اضغط مطولاً لاختيارها من المعرض.',
+                  'اضغط لالتقاط الصورة بالكاميرا. الصور تُلتقط مباشرة ولا تُختار '
+                  'من المعرض، والصورة الشخصية تبقى صورتك في التطبيق ولا تتغير.',
                 ),
               ],
             ),

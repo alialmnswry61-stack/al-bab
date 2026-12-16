@@ -64,7 +64,7 @@ class AdminApp extends StatelessWidget {
                   onSignOut: signOut,
                 );
               }
-              return const AdminShell();
+              return const EmailGate(child: AdminShell());
             },
           );
         },

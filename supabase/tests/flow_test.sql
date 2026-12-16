@@ -248,11 +248,17 @@ select pg_temp.expect_error($$select update_merchant_profile('  ')$$, 'اكتب 
 select update_merchant_profile('مطعم الباب الجديد', '00000000-0000-0000-0000-00000000000b/shop_2');
 select pg_temp.check((select name from merchants where id = :M) = 'مطعم الباب الجديد', 'shop renamed');
 
--- Profile photo.
+-- Profile photo can't be changed by the courier.
 select pg_temp.as_user(:C1);
-select pg_temp.expect_error($$select set_courier_photo('someone-else/photo')$$, 'غير صحيحة');
-select set_courier_photo('00000000-0000-0000-0000-0000000000c1/profile_1');
-select pg_temp.check((select photo_path from couriers where id = :C1) like '%/profile_1', 'photo changed');
+select pg_temp.expect_error($$select set_courier_photo('00000000-0000-0000-0000-0000000000c1/profile_1')$$, 'does not exist');
+
+-- Email: copied from the auth account once verified.
+select pg_temp.check(sync_my_email() is null, 'phone account has no email');
+reset role;
+update auth.users set email = 'Courier1@Gmail.com' where id = :C1;
+set role authenticated;
+select pg_temp.check(sync_my_email() = 'courier1@gmail.com', 'email synced');
+select pg_temp.check((select email from couriers where id = :C1) = 'courier1@gmail.com', 'courier email saved');
 
 -- Live location and route trail (admin only).
 select pg_temp.as_user(:C1);

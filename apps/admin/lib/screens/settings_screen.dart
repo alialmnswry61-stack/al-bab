@@ -69,6 +69,7 @@ class _SettingsFormState extends State<_SettingsForm> {
   );
   late final _qi = TextEditingController(text: widget.settings.qiCardNumber);
   late bool _autoApprove = widget.settings.autoApprove;
+  late bool _requireEmail = widget.settings.requireEmail;
   late final _bands = [
     for (final b in widget.settings.feeBands) (_c(b.maxKm), _c(b.fee)),
   ];
@@ -83,6 +84,7 @@ class _SettingsFormState extends State<_SettingsForm> {
       'zain_cash_number': _zain.text.trim(),
       'qi_card_number': _qi.text.trim(),
       'auto_approve': _autoApprove,
+      'require_email': _requireEmail,
       'fee_bands': [
         for (final b in _bands)
           if (b.$1.text.trim().isNotEmpty)
@@ -117,6 +119,18 @@ class _SettingsFormState extends State<_SettingsForm> {
               ),
             ),
           ),
+          Card(
+            child: SwitchListTile(
+              value: _requireEmail,
+              onChanged: (v) => setState(() => _requireEmail = v),
+              title: const Text('إلزام كل الحسابات بإضافة بريد إلكتروني'),
+              subtitle: const Text(
+                'يطلب التطبيق من كل مندوب ومحل ومدير إضافة بريده وتأكيده برمز '
+                'يصل إلى Gmail قبل استخدام التطبيق. شغّله بعد ربط Gmail في Supabase.',
+              ),
+            ),
+          ),
+          const Card(child: EmailSettingTile()),
           const SizedBox(height: 12),
           for (final e in _fields.values)
             Padding(

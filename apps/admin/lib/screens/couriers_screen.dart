@@ -303,6 +303,10 @@ class CourierDetailScreen extends StatelessWidget {
                           'بطاقة السكن: ${c.residenceCardNumber ?? '-'}',
                         ),
                       ),
+                      Chip(
+                        avatar: const Icon(Icons.email, size: 18),
+                        label: Text(c.email ?? 'لم يضف بريداً'),
+                      ),
                       Chip(label: Text('الرصيد: ${formatIqd(c.balance)}')),
                       Chip(label: Text(c.online ? 'متصل' : 'غير متصل')),
                       Chip(label: Text('إنذارات الأسبوع: ${c.weeklyWarnings}')),

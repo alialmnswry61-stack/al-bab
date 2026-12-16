@@ -95,6 +95,7 @@ class _ShopSettingsScreenState extends State<ShopSettingsScreen> {
                 title: const Text('رقم الهاتف'),
                 subtitle: Text(m.phone, textDirection: TextDirection.ltr),
               ),
+              const EmailSettingTile(),
               ListTile(
                 leading: const Icon(Icons.category),
                 title: const Text('النوع'),
