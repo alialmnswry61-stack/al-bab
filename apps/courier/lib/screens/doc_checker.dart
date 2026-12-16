@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:al_bab_core/al_bab_core.dart' show qwkLime;
 import 'package:camera/camera.dart';
 import 'package:google_mlkit_face_detection/google_mlkit_face_detection.dart';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
@@ -164,6 +165,10 @@ class _LiveSelfieScreenState extends State<LiveSelfieScreen> {
   /// After a while without success the courier may take the photo by hand.
   bool _offerManual = false;
 
+  /// The face is centred in the oval at a good distance: the oval turns
+  /// green, and only then do the steps go on or can a photo be taken.
+  bool _inFrame = false;
+
   /// Frame rotations to try. Phones differ in how the front camera is
   /// mounted; when no face is found for a while the next one is tried, and
   /// the one that finds a face is kept.
@@ -304,6 +309,7 @@ class _LiveSelfieScreenState extends State<LiveSelfieScreen> {
       if (!mounted) return;
       _frameErrors = 0;
       if (faces.isEmpty) {
+        _inFrame = false;
         _framesWithoutFace++;
         // Nothing found for a while: try the next rotation.
         if (!_rotationLocked && _framesWithoutFace % 6 == 0) _rotation++;
@@ -316,7 +322,10 @@ class _LiveSelfieScreenState extends State<LiveSelfieScreen> {
       _rotationLocked = true;
       _framesWithoutFace = 0;
       if (faces.length > 1) {
-        setState(() => _hint = 'يجب أن يظهر وجه واحد فقط');
+        setState(() {
+          _inFrame = false;
+          _hint = 'يجب أن يظهر وجه واحد فقط';
+        });
         return;
       }
       final f = faces.first;
@@ -327,13 +336,34 @@ class _LiveSelfieScreenState extends State<LiveSelfieScreen> {
       final facingCamera =
           (f.headEulerAngleY ?? 0).abs() < 30 &&
           (f.headEulerAngleZ ?? 0).abs() < 30;
+      // Is the face inside the oval guide? Measured in the upright image:
+      // centred, and neither too small (far) nor too big (too close).
+      final fr = _lastFrame;
+      String? placeHint;
+      if (fr != null) {
+        final sideways = fr.rotation == 90 || fr.rotation == 270;
+        final w = (sideways ? fr.height : fr.width).toDouble();
+        final h = (sideways ? fr.width : fr.height).toDouble();
+        final box = f.boundingBox;
+        final cx = box.center.dx / w, cy = box.center.dy / h;
+        final size = box.width / w;
+        if (size < 0.28) {
+          placeHint = 'قرّب الهاتف من وجهك';
+        } else if (size > 0.80) {
+          placeHint = 'أبعد الهاتف قليلاً';
+        } else if ((cx - 0.5).abs() > 0.15 || (cy - 0.45).abs() > 0.17) {
+          placeHint = 'ضع وجهك في وسط الإطار';
+        }
+      }
+      final inFrame = placeHint == null && facingCamera;
       setState(() {
-        _hint = facingCamera ? '' : 'انظر مباشرة إلى الكاميرا';
+        _inFrame = inFrame;
+        _hint = placeHint ?? (facingCamera ? '' : 'انظر مباشرة إلى الكاميرا');
         _status =
             'وجه ✓   ابتسامة ${smile == null ? '-' : '${(smile * 100).round()}%'}'
             '   العينان ${eyes == null ? '-' : '${(eyes * 100).round()}%'}';
       });
-      if (!facingCamera) return;
+      if (!inFrame) return;
       switch (_step) {
         case _Step.findFace:
           setState(() => _step = _Step.smile);
@@ -426,7 +456,7 @@ class _LiveSelfieScreenState extends State<LiveSelfieScreen> {
   Widget build(BuildContext context) {
     final c = _camera;
     final instruction = switch (_step) {
-      _Step.findFace => 'ضع وجهك داخل الإطار',
+      _Step.findFace => 'ضع وجهك داخل الإطار حتى يصبح أخضر',
       _Step.smile => 'ابتسم 😊',
       _Step.blinkClose => 'أغمض عينيك لحظة ثم افتحهما',
       _Step.blinkOpen => 'افتح عينيك',
@@ -480,7 +510,10 @@ class _LiveSelfieScreenState extends State<LiveSelfieScreen> {
                           width: 240,
                           height: 320,
                           decoration: BoxDecoration(
-                            border: Border.all(color: Colors.white, width: 3),
+                            border: Border.all(
+                              color: _inFrame ? qwkLime : Colors.white,
+                              width: _inFrame ? 5 : 3,
+                            ),
                             borderRadius: BorderRadius.circular(160),
                           ),
                         ),
@@ -524,7 +557,10 @@ class _LiveSelfieScreenState extends State<LiveSelfieScreen> {
                             foregroundColor: Colors.white,
                             side: const BorderSide(color: Colors.white54),
                           ),
-                          onPressed: () => _capture(live: false),
+                          // Only with the face in place (green oval).
+                          onPressed: _inFrame
+                              ? () => _capture(live: false)
+                              : null,
                           icon: const Icon(Icons.camera_alt),
                           label: const Text('التقط الصورة الآن'),
                         ),

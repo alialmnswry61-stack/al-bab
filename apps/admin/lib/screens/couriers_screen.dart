@@ -333,20 +333,26 @@ class CourierDetailScreen extends StatelessWidget {
                               ],
                             ),
                             const SizedBox(height: 8),
+                            // Expanded: the theme's full-width buttons need a
+                            // bounded width inside a Row.
                             Row(
                               children: [
-                                FilledButton.icon(
-                                  onPressed: () =>
-                                      _reviewPhoto(context, c, true),
-                                  icon: const Icon(Icons.check),
-                                  label: const Text('موافقة'),
+                                Expanded(
+                                  child: FilledButton.icon(
+                                    onPressed: () =>
+                                        _reviewPhoto(context, c, true),
+                                    icon: const Icon(Icons.check),
+                                    label: const Text('موافقة واعتماد الصورة'),
+                                  ),
                                 ),
                                 const SizedBox(width: 8),
-                                OutlinedButton.icon(
-                                  onPressed: () =>
-                                      _reviewPhoto(context, c, false),
-                                  icon: const Icon(Icons.close),
-                                  label: const Text('رفض'),
+                                Expanded(
+                                  child: OutlinedButton.icon(
+                                    onPressed: () =>
+                                        _reviewPhoto(context, c, false),
+                                    icon: const Icon(Icons.close),
+                                    label: const Text('رفض'),
+                                  ),
                                 ),
                               ],
                             ),
