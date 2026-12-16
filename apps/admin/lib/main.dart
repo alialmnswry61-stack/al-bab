@@ -5,6 +5,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'admin_alerts.dart';
 import 'screens/couriers_screen.dart';
 import 'screens/dashboard_screen.dart';
+import 'screens/finance_screen.dart';
 import 'screens/merchants_screen.dart';
 import 'screens/messages_screen.dart';
 import 'screens/orders_screen.dart';
@@ -117,6 +118,7 @@ class _AdminShellState extends State<AdminShell> {
     (Icons.store, 'المحلات', MerchantsScreen()),
     (Icons.mail, 'الرسائل', MessagesScreen()),
     (Icons.add_card, 'الشحن', TopUpsScreen()),
+    (Icons.account_balance, 'المالية', FinanceScreen()),
     (Icons.map, 'المناطق', ZonesScreen()),
     (Icons.settings, 'الإعدادات', SettingsScreen()),
   ];
@@ -137,41 +139,56 @@ class _AdminShellState extends State<AdminShell> {
                   colors: [Color(0xFF1C0333), qwkPurple, Color(0xFF2A0548)],
                 ),
               ),
-              child: NavigationRail(
-                backgroundColor: Colors.transparent,
-                selectedIndex: _index,
-                onDestinationSelected: (i) => setState(() => _index = i),
-                labelType: NavigationRailLabelType.all,
-                indicatorColor: qwkLime,
-                selectedIconTheme: const IconThemeData(color: qwkPurple),
-                unselectedIconTheme: const IconThemeData(color: Colors.white70),
-                selectedLabelTextStyle: const TextStyle(
-                  color: qwkLime,
-                  fontWeight: FontWeight.bold,
-                ),
-                unselectedLabelTextStyle: const TextStyle(
-                  color: Colors.white70,
-                ),
-                leading: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 16),
-                  child: Image.asset('assets/icon.png', width: 64),
-                ),
-                trailing: IconButton(
-                  tooltip: 'تسجيل الخروج',
-                  onPressed: signOut,
-                  icon: const Icon(Icons.logout, color: Colors.white70),
-                ),
-                destinations: [
-                  for (var i = 0; i < _pages.length; i++)
-                    NavigationRailDestination(
-                      icon: Badge(
-                        isLabelVisible: _badge(i) > 0,
-                        label: Text('${_badge(i)}'),
-                        child: Icon(_pages[i].$1),
+              // Scrolls when the menu is taller than the screen.
+              child: LayoutBuilder(
+                builder: (context, box) => SingleChildScrollView(
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(minHeight: box.maxHeight),
+                    child: IntrinsicHeight(
+                      child: NavigationRail(
+                        backgroundColor: Colors.transparent,
+                        selectedIndex: _index,
+                        onDestinationSelected: (i) =>
+                            setState(() => _index = i),
+                        labelType: NavigationRailLabelType.all,
+                        indicatorColor: qwkLime,
+                        selectedIconTheme: const IconThemeData(
+                          color: qwkPurple,
+                        ),
+                        unselectedIconTheme: const IconThemeData(
+                          color: Colors.white70,
+                        ),
+                        selectedLabelTextStyle: const TextStyle(
+                          color: qwkLime,
+                          fontWeight: FontWeight.bold,
+                        ),
+                        unselectedLabelTextStyle: const TextStyle(
+                          color: Colors.white70,
+                        ),
+                        leading: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 16),
+                          child: Image.asset('assets/icon.png', width: 64),
+                        ),
+                        trailing: IconButton(
+                          tooltip: 'تسجيل الخروج',
+                          onPressed: signOut,
+                          icon: const Icon(Icons.logout, color: Colors.white70),
+                        ),
+                        destinations: [
+                          for (var i = 0; i < _pages.length; i++)
+                            NavigationRailDestination(
+                              icon: Badge(
+                                isLabelVisible: _badge(i) > 0,
+                                label: Text('${_badge(i)}'),
+                                child: Icon(_pages[i].$1),
+                              ),
+                              label: Text(_pages[i].$2),
+                            ),
+                        ],
                       ),
-                      label: Text(_pages[i].$2),
                     ),
-                ],
+                  ),
+                ),
               ),
             ),
             Expanded(child: _pages[_index].$3),

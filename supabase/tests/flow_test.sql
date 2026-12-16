@@ -393,4 +393,16 @@ select pg_temp.check(not exists (select 1 from couriers where featured and statu
 select update_settings('{"badge_courier_orders": 40, "badge_merchant_orders": 40}');
 select pg_temp.check(not exists (select 1 from merchants where featured), 'badge removed');
 
+-- Finance summary.
+select pg_temp.as_user(:A);
+insert into finance_entries (kind, amount, category) values ('expense', 1000, 'إعلانات'), ('income', 500, 'أخرى');
+select finance_summary(now() - interval '1 day', now() + interval '1 day') as fs \gset
+select pg_temp.check(
+  (:'fs'::jsonb->>'trips')::int >= 1 and (:'fs'::jsonb->>'commissions')::int >= 250
+  and (:'fs'::jsonb->>'expenses')::int = 1000 and (:'fs'::jsonb->>'income')::int = 500
+  and (:'fs'::jsonb->>'net_profit')::int = (:'fs'::jsonb->>'commissions')::int + (:'fs'::jsonb->>'fines')::int
+      + 500 - (:'fs'::jsonb->>'rewards')::int - 1000, 'finance summary');
+select pg_temp.as_user(:M);
+select pg_temp.expect_error($$select finance_summary(now() - interval '1 day', now())$$, 'صلاحية');
+
 \echo 'ALL DATABASE TESTS PASSED'

@@ -250,6 +250,22 @@ create table if not exists topup_requests (
 );
 create index if not exists topup_requests_idx on topup_requests (status, created_at desc);
 
+-- ---------- Finance: the admin's own income and expenses ----------
+-- Trip profit (commissions), fines, wallet top-ups and invite rewards come
+-- from orders and wallet_transactions; this table holds what the admin
+-- enters by hand (rent, salaries, ads, other income...).
+create table if not exists finance_entries (
+  id uuid primary key default gen_random_uuid(),
+  kind text not null check (kind in ('income', 'expense')),
+  amount int not null check (amount > 0),
+  category text not null default '',
+  note text not null default '',
+  at date not null default current_date,
+  created_by uuid default auth.uid(),
+  created_at timestamptz not null default now()
+);
+create index if not exists finance_entries_at_idx on finance_entries (at desc);
+
 -- ---------- Live courier positions (route trail for the administration) ----------
 create table if not exists courier_locations (
   id bigint generated always as identity primary key,
@@ -1182,6 +1198,39 @@ begin
   perform refresh_badges();
 end $$;
 
+-- Money summary for the admin between two moments: profit per trip
+-- (commissions), fines, invite rewards paid, wallet top-ups received and the
+-- admin's own entries. net_profit = commissions + fines + other income
+-- - invite rewards - expenses (top-ups are the couriers' money, not profit).
+create or replace function finance_summary(p_from timestamptz, p_to timestamptz) returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare r jsonb;
+begin
+  perform require_role('admin');
+  with t as (
+    select count(*) as trips, coalesce(sum(commission), 0) as commissions,
+           coalesce(sum(delivery_fee), 0) as delivery_fees
+    from orders where status = 'delivered' and delivered_at >= p_from and delivered_at < p_to
+  ), w as (
+    select coalesce(sum(-amount) filter (where type = 'fine'), 0) as fines,
+           coalesce(sum(amount) filter (where type = 'referral_bonus'), 0) as rewards,
+           coalesce(sum(amount) filter (where type = 'topup'), 0) as deposits,
+           count(*) filter (where type = 'topup') as deposit_count
+    from wallet_transactions where created_at >= p_from and created_at < p_to
+  ), e as (
+    select coalesce(sum(amount) filter (where kind = 'income'), 0) as income,
+           coalesce(sum(amount) filter (where kind = 'expense'), 0) as expenses
+    from finance_entries where at >= p_from::date and at < (p_to::date + 1)
+  )
+  select jsonb_build_object(
+    'trips', t.trips, 'commissions', t.commissions, 'delivery_fees', t.delivery_fees,
+    'fines', w.fines, 'rewards', w.rewards, 'deposits', w.deposits, 'deposit_count', w.deposit_count,
+    'income', e.income, 'expenses', e.expenses,
+    'net_profit', t.commissions + w.fines + e.income - w.rewards - e.expenses)
+  into r from t, w, e;
+  return r;
+end $$;
+
 -- Makes the account with this phone number an admin. Run it yourself in the
 -- SQL editor after signing up once in the admin app:
 --   select make_admin('+9647XXXXXXXXX');
@@ -1349,6 +1398,10 @@ alter table topup_requests enable row level security;
 drop policy if exists read_topups on topup_requests;
 create policy read_topups on topup_requests for select to authenticated using (courier_id = auth.uid() or is_admin());
 alter table courier_locations enable row level security;
+alter table finance_entries enable row level security;
+drop policy if exists admin_finance on finance_entries;
+create policy admin_finance on finance_entries for all to authenticated using (is_admin()) with check (is_admin());
+grant select, insert, update, delete on finance_entries to authenticated;
 
 drop policy if exists read_messages on messages;
 create policy read_messages on messages for select to authenticated using (user_id = auth.uid() or is_admin());

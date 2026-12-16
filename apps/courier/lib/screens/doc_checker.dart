@@ -6,6 +6,7 @@ import 'package:al_bab_core/al_bab_core.dart' show qwkLime;
 import 'package:camera/camera.dart';
 import 'package:google_mlkit_face_detection/google_mlkit_face_detection.dart';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -169,6 +170,10 @@ class _LiveSelfieScreenState extends State<LiveSelfieScreen> {
   /// green, and only then do the steps go on or can a photo be taken.
   bool _inFrame = false;
 
+  /// Frames go to ML Kit as JPEG files (see [_fileInput]).
+  bool _useFile = false;
+  int _fileSlot = 0;
+
   /// Where the face is (shown small under the instructions, so a screenshot
   /// tells what the detector sees).
   String _place = '';
@@ -307,7 +312,9 @@ class _LiveSelfieScreenState extends State<LiveSelfieScreen> {
     if (_processing || _step == _Step.done || !mounted) return;
     _processing = true;
     try {
-      final input = _toInput(image);
+      var input = _toInput(image);
+      if (input == null) return;
+      if (_useFile) input = await _fileInput();
       if (input == null) return;
       final faces = await _detector.processImage(input);
       if (!mounted) return;
@@ -390,22 +397,50 @@ class _LiveSelfieScreenState extends State<LiveSelfieScreen> {
         case _Step.done:
           break;
       }
-    } catch (e) {
-      // A bad frame; the next one is tried. Many in a row: the live check
-      // doesn't work on this phone, so offer the manual photo at once. The
-      // error is shown small on screen so a screenshot tells what failed.
-      _frameErrors++;
-      if (mounted) {
-        final msg = e.toString().split('\n').first;
-        setState(() {
-          _status =
-              'خطأ في الفحص: ${msg.length > 120 ? msg.substring(0, 120) : msg}';
-          if (_frameErrors >= 10) _offerManual = true;
-        });
+    } on PlatformException catch (e) {
+      // On some phones ML Kit can't read raw camera frames. From then on each
+      // frame goes through a JPEG file, the way the card photos are read.
+      if (e.code == 'InputImageConverterError' && !_useFile) {
+        _useFile = true;
+        return;
       }
+      _showError(e);
+    } catch (e) {
+      _showError(e);
     } finally {
       _processing = false;
     }
+  }
+
+  /// The last frame as an upright JPEG file, for ML Kit.
+  Future<InputImage?> _fileInput() async {
+    final fr = _lastFrame;
+    if (fr == null) return null;
+    final jpeg = await Device.nv21ToJpeg(
+      fr.bytes,
+      fr.width,
+      fr.height,
+      fr.rotation,
+    );
+    if (jpeg == null) return null;
+    final dir = await getTemporaryDirectory();
+    final file = File('${dir.path}/selfie-frame-${_fileSlot++ % 2}.jpg');
+    await file.writeAsBytes(jpeg, flush: true);
+    return InputImage.fromFilePath(file.path);
+  }
+
+  /// A bad frame; the next one is tried. Many in a row: the live check
+  /// doesn't work on this phone, so offer the manual photo at once. The
+  /// error is shown small on screen so a screenshot tells what failed.
+  void _showError(Object e) {
+    _frameErrors++;
+    if (!mounted) return;
+    final msg = e.toString().split('\n').first;
+    setState(() {
+      _status =
+          'خطأ في الفحص: ${msg.length > 120 ? msg.substring(0, 120) : msg}';
+      if (_frameErrors >= 10) _offerManual = true;
+    });
   }
 
   Future<void> _capture({required bool live}) async {
