@@ -18,7 +18,7 @@ class MerchantApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'QWK - النشاط التجاري',
+      title: 'QWK',
       debugShowCheckedModeBanner: false,
       theme: albabTheme(),
       locale: albabLocale,
@@ -43,7 +43,7 @@ class AuthGate extends StatelessWidget {
       builder: (context, _) {
         final user = Supabase.instance.client.auth.currentUser;
         if (user == null) {
-          return const PhoneLoginScreen(title: 'دخول أصحاب المطاعم والمحلات');
+          return const PhoneLoginScreen(title: 'أهلاً بك في QWK');
         }
         return EmailGate(
           key: ValueKey(user.id),

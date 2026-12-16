@@ -18,7 +18,7 @@ class CourierApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'QWK - المندوب',
+      title: 'QWK',
       debugShowCheckedModeBanner: false,
       theme: albabTheme(),
       locale: albabLocale,
@@ -42,7 +42,9 @@ class AuthGate extends StatelessWidget {
       stream: Supabase.instance.client.auth.onAuthStateChange,
       builder: (context, _) {
         final user = Supabase.instance.client.auth.currentUser;
-        if (user == null) return const PhoneLoginScreen(title: 'دخول المناديب');
+        if (user == null) {
+          return const PhoneLoginScreen(title: 'أهلاً بك في QWK');
+        }
         return EmailGate(
           key: ValueKey(user.id),
           child: StreamBuilder<Courier?>(

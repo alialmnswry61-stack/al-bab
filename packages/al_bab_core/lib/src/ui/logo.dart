@@ -1,97 +1,104 @@
 import 'package:material_ui/material_ui.dart';
 
-/// The QWK logo of the running app (each app ships its own
-/// `assets/logo.png`). [size] is the logo's height. Falls back to a drawn
-/// logo if the asset is missing.
+import '../theme.dart';
+
+/// The official QWK wordmark: heavy italic letters with a purple-to-silver
+/// gradient and lime speed stripes. [height] is the height of the letters.
+/// Use [onDark] on purple or dark backgrounds.
+class QwkWordmark extends StatelessWidget {
+  const QwkWordmark({super.key, this.height = 64, this.onDark = false});
+  final double height;
+  final bool onDark;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = onDark
+        ? const [Colors.white, qwkSilver, Color(0xFFB8A6D9)]
+        : const [qwkPurple, qwkPurpleLight, Color(0xFF9C9CAA)];
+    return Directionality(
+      textDirection: TextDirection.ltr,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          // Lime speed stripes in front of the Q.
+          Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              for (final w in [0.55, 0.8, 0.4])
+                Container(
+                  width: height * w,
+                  height: height * 0.075,
+                  margin: EdgeInsets.symmetric(vertical: height * 0.045),
+                  transform: Matrix4.skewX(-0.35),
+                  decoration: BoxDecoration(
+                    color: qwkLime,
+                    borderRadius: BorderRadius.circular(height),
+                  ),
+                ),
+            ],
+          ),
+          SizedBox(width: height * 0.08),
+          ShaderMask(
+            blendMode: BlendMode.srcIn,
+            shaderCallback: (r) => LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: colors,
+            ).createShader(r),
+            child: Text(
+              'QWK',
+              style: TextStyle(
+                fontSize: height * 1.25,
+                height: 1,
+                fontWeight: FontWeight.w900,
+                fontStyle: FontStyle.italic,
+                letterSpacing: -height * 0.04,
+                color: Colors.white,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The QWK logo used inside the apps (login, home, settings). Only the
+/// wordmark: the app type is told by the launcher icon, never by text.
 class AlBabLogo extends StatelessWidget {
   const AlBabLogo({super.key, this.size = 120, this.showName = true});
+
+  /// Overall height of the logo.
   final double size;
   final bool showName;
 
   @override
   Widget build(BuildContext context) {
-    return Image.asset(
-      'assets/logo.png',
+    return SizedBox(
       height: size,
-      fit: BoxFit.contain,
-      errorBuilder: (context, _, _) => _drawn(context),
-    );
-  }
-
-  Widget _drawn(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        SizedBox(
-          width: size,
-          height: size * 1.1,
-          child: Stack(
-            alignment: Alignment.center,
-            children: [
-              ClipPath(
-                clipper: _ArchClipper(),
-                child: Container(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [scheme.primary, scheme.tertiary],
-                    ),
-                  ),
+      child: FittedBox(
+        fit: BoxFit.contain,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const QwkWordmark(height: 64),
+            const SizedBox(height: 6),
+            // Thin lime underline, as on the brand board.
+            Container(
+              width: 150,
+              height: 4,
+              decoration: BoxDecoration(
+                gradient: const LinearGradient(
+                  colors: [Color(0x00A3E635), qwkLime, Color(0x00A3E635)],
                 ),
+                borderRadius: BorderRadius.circular(4),
               ),
-              Positioned(
-                top: size * 0.18,
-                child: Icon(
-                  Icons.delivery_dining,
-                  size: size * 0.62,
-                  color: scheme.onPrimary,
-                ),
-              ),
-              Positioned(
-                bottom: size * 0.1,
-                child: Container(
-                  width: size * 0.5,
-                  height: size * 0.04,
-                  decoration: BoxDecoration(
-                    color: scheme.onPrimary.withValues(alpha: 0.6),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-        if (showName) ...[
-          SizedBox(height: size * 0.08),
-          Text(
-            'QWK',
-            style: TextStyle(
-              fontSize: size * 0.3,
-              fontWeight: FontWeight.w900,
-              color: scheme.primary,
-              height: 1,
             ),
-          ),
-        ],
-      ],
+          ],
+        ),
+      ),
     );
   }
-}
-
-class _ArchClipper extends CustomClipper<Path> {
-  @override
-  Path getClip(Size s) {
-    final r = s.width / 2;
-    return Path()
-      ..moveTo(0, s.height)
-      ..lineTo(0, r)
-      ..arcToPoint(Offset(s.width, r), radius: Radius.circular(r))
-      ..lineTo(s.width, s.height)
-      ..close();
-  }
-
-  @override
-  bool shouldReclip(covariant CustomClipper<Path> oldClipper) => false;
 }

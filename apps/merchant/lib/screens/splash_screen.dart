@@ -1,10 +1,11 @@
 import 'dart:math' as math;
 
+import 'package:al_bab_core/al_bab_core.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// Opening animation of the shops app: the shop icon turns in on a white
-/// tile over deep maroon, a gold ring pulses, light sweeps across it, then
-/// the QWK name settles in gold.
+/// Opening animation of the shops app, in the QWK identity: the shop icon
+/// turns in on a white tile over royal purple, a lime ring pulses, light
+/// sweeps across it, then the QWK wordmark settles in.
 class MerchantSplash extends StatefulWidget {
   const MerchantSplash({super.key, required this.onDone});
   final VoidCallback onDone;
@@ -15,9 +16,9 @@ class MerchantSplash extends StatefulWidget {
 
 class _MerchantSplashState extends State<MerchantSplash>
     with SingleTickerProviderStateMixin {
-  static const _maroon = Color(0xFF6E1423);
-  static const _deep = Color(0xFF1E0509);
-  static const _gold = Color(0xFFD9B45A);
+  static const _maroon = Color(0xFF5B21B6);
+  static const _deep = Color(0xFF1C0333);
+  static const _gold = qwkLime;
 
   late final _c = AnimationController(
     vsync: this,
@@ -153,20 +154,7 @@ class _MerchantSplashState extends State<MerchantSplash>
                   opacity: name,
                   child: Transform.translate(
                     offset: Offset(0, 20 * (1 - name)),
-                    child: Text(
-                      'QWK',
-                      textDirection: TextDirection.ltr,
-                      style: TextStyle(
-                        fontSize: 64,
-                        fontWeight: FontWeight.w800,
-                        color: _gold,
-                        height: 1,
-                        letterSpacing: 4 + 18 * (1 - name),
-                        shadows: const [
-                          Shadow(color: Colors.black54, blurRadius: 12),
-                        ],
-                      ),
-                    ),
+                    child: const QwkWordmark(height: 50, onDark: true),
                   ),
                 ),
                 const SizedBox(height: 12),
