@@ -11,6 +11,7 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import android.media.AudioManager
+import android.media.MediaPlayer
 import android.media.ToneGenerator
 import android.os.Build
 import android.os.Handler
@@ -60,6 +61,16 @@ class MainActivity : FlutterActivity() {
                             }
                             if (tones == null) tones = ToneGenerator(AudioManager.STREAM_ALARM, 100)
                             tones?.startTone(tone, ms)
+                            result.success(null)
+                        }
+                        "engineSound" -> {
+                            // Motorbike sound of the opening animation (res/raw/engine.ogg).
+                            try {
+                                MediaPlayer.create(this, R.raw.engine)?.apply {
+                                    setOnCompletionListener { it.release() }
+                                    start()
+                                }
+                            } catch (_: Exception) {}
                             result.success(null)
                         }
                         "vibrate" -> {

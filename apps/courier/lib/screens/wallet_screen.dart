@@ -130,6 +130,11 @@ class TopUpInstructions extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 8),
+            const Text(
+              'بعد ما ترسل المبلغ، اضغط الزر وارفق صورة الوصل:',
+              style: TextStyle(fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 6),
             FilledButton.icon(
               onPressed: () => Navigator.push(
                 context,
@@ -137,8 +142,15 @@ class TopUpInstructions extends StatelessWidget {
                   builder: (_) => TopUpScreen(courierId: courierId),
                 ),
               ),
-              icon: const Icon(Icons.add_card),
-              label: const Text('شحن المحفظة'),
+              style: FilledButton.styleFrom(
+                minimumSize: const Size(0, 54),
+                textStyle: const TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              icon: const Icon(Icons.attach_file),
+              label: const Text('إرفاق وصل التحويل'),
             ),
           ],
         ),

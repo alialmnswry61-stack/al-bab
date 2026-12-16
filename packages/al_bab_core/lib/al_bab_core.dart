@@ -12,4 +12,5 @@ export 'src/ui/email_screens.dart';
 export 'src/ui/location.dart';
 export 'src/ui/logo.dart';
 export 'src/ui/phone_login_screen.dart';
+export 'src/ui/splash_gate.dart';
 export 'src/uploads.dart';

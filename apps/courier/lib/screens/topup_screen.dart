@@ -138,37 +138,28 @@ class _TopUpScreenState extends State<TopUpScreen> {
                   ),
                 ),
                 const SizedBox(height: 12),
-                Text('3. صورة وصل الإرسال', style: theme.textTheme.titleMedium),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: () => _pick(ImageSource.camera),
-                        icon: const Icon(Icons.photo_camera),
-                        label: const Text('كاميرا'),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: () => _pick(ImageSource.gallery),
-                        icon: const Icon(Icons.photo_library),
-                        label: const Text('لقطة شاشة / المعرض'),
-                      ),
-                    ),
-                  ],
+                Text(
+                  '3. إرفاق وصل التحويل',
+                  style: theme.textTheme.titleMedium,
                 ),
-                if (_receipt != null)
-                  const Padding(
-                    padding: EdgeInsets.only(top: 8),
-                    child: Text('✓ تم إرفاق صورة الوصل'),
-                  ),
+                const SizedBox(height: 8),
+                _ReceiptBox(
+                  receipt: _receipt,
+                  onCamera: () => _pick(ImageSource.camera),
+                  onGallery: () => _pick(ImageSource.gallery),
+                ),
                 const SizedBox(height: 16),
                 FilledButton.icon(
                   onPressed: () => _submit(s),
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size(0, 54),
+                    textStyle: const TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
                   icon: const Icon(Icons.send),
-                  label: const Text('إرسال الوصل'),
+                  label: const Text('إرسال الوصل للإدارة'),
                 ),
               ],
               const SizedBox(height: 24),
@@ -267,6 +258,77 @@ class _MethodCard extends StatelessWidget {
             ).showSnackBar(const SnackBar(content: Text('تم نسخ الرقم')));
           },
         ),
+      ),
+    );
+  }
+}
+
+/// Big, obvious "attach receipt" area with a preview of the chosen photo.
+class _ReceiptBox extends StatelessWidget {
+  const _ReceiptBox({
+    required this.receipt,
+    required this.onCamera,
+    required this.onGallery,
+  });
+  final XFile? receipt;
+  final VoidCallback onCamera, onGallery;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: scheme.primaryContainer.withValues(alpha: 0.4),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: scheme.primary, width: 2),
+      ),
+      child: Column(
+        children: [
+          if (receipt == null) ...[
+            Icon(Icons.attach_file, size: 48, color: scheme.primary),
+            const Text(
+              'بعد إرسال المبلغ، صوّر الوصل أو اختر لقطة الشاشة من المعرض',
+              textAlign: TextAlign.center,
+            ),
+          ] else
+            FutureBuilder(
+              future: receipt!.readAsBytes(),
+              builder: (context, snap) => snap.hasData
+                  ? ClipRRect(
+                      borderRadius: BorderRadius.circular(10),
+                      child: Image.memory(snap.data!, height: 180),
+                    )
+                  : const SizedBox(height: 180),
+            ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: FilledButton.tonalIcon(
+                  onPressed: onGallery,
+                  style: FilledButton.styleFrom(minimumSize: const Size(0, 50)),
+                  icon: const Icon(Icons.photo_library),
+                  label: Text(receipt == null ? 'إرفاق لقطة الشاشة' : 'تغيير'),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: FilledButton.tonalIcon(
+                  onPressed: onCamera,
+                  style: FilledButton.styleFrom(minimumSize: const Size(0, 50)),
+                  icon: const Icon(Icons.photo_camera),
+                  label: const Text('تصوير الوصل'),
+                ),
+              ),
+            ],
+          ),
+          if (receipt != null)
+            const Padding(
+              padding: EdgeInsets.only(top: 6),
+              child: Text('✓ تم إرفاق الوصل'),
+            ),
+        ],
       ),
     );
   }

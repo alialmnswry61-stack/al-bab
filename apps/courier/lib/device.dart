@@ -11,6 +11,9 @@ class Device {
     } catch (_) {}
   }
 
+  /// Motorbike engine sound of the opening animation.
+  static Future<void> engineSound() => _call('engineSound');
+
   /// Short sounds on the alarm volume: "offer", "tick" or "urgent".
   static Future<void> tone(String kind) => _call('tone', {'kind': kind});
 

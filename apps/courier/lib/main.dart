@@ -4,6 +4,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'screens/home_screen.dart';
 import 'screens/register_screen.dart';
+import 'screens/splash_screen.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -23,7 +24,10 @@ class CourierApp extends StatelessWidget {
       locale: albabLocale,
       supportedLocales: albabSupportedLocales,
       localizationsDelegates: albabLocalizations,
-      home: const AuthGate(),
+      home: SplashGate(
+        splash: (done) => CourierSplash(onDone: done),
+        child: const AuthGate(),
+      ),
     );
   }
 }
