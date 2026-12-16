@@ -159,7 +159,7 @@ class _LiveSelfieScreenState extends State<LiveSelfieScreen> {
   bool _processing = false;
   String? _error;
   String _hint = '';
-  String _status = '';
+  String _status = 'جارٍ تشغيل الفحص...';
   Timer? _timeout;
 
   /// After a while without success the courier may take the photo by hand.
@@ -390,11 +390,18 @@ class _LiveSelfieScreenState extends State<LiveSelfieScreen> {
         case _Step.done:
           break;
       }
-    } catch (_) {
+    } catch (e) {
       // A bad frame; the next one is tried. Many in a row: the live check
-      // doesn't work on this phone, so offer the manual photo at once.
-      if (++_frameErrors >= 10 && mounted && !_offerManual) {
-        setState(() => _offerManual = true);
+      // doesn't work on this phone, so offer the manual photo at once. The
+      // error is shown small on screen so a screenshot tells what failed.
+      _frameErrors++;
+      if (mounted) {
+        final msg = e.toString().split('\n').first;
+        setState(() {
+          _status =
+              'خطأ في الفحص: ${msg.length > 120 ? msg.substring(0, 120) : msg}';
+          if (_frameErrors >= 10) _offerManual = true;
+        });
       }
     } finally {
       _processing = false;
