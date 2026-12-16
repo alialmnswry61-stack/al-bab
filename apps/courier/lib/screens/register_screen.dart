@@ -6,6 +6,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:signature/signature.dart';
 
+import 'doc_checker.dart';
+
 /// Courier sign-up: name, national ID (both sides), residence card, selfie,
 /// then the pledge with a hand-drawn signature. [initial] pre-fills the form
 /// when the admin asked the courier to correct their information.
@@ -34,6 +36,16 @@ class _RegisterCourierScreenState extends State<RegisterCourierScreen> {
     text: widget.initial?.residenceCardNumber,
   );
   final Map<String, Uint8List> _photos = {};
+
+  // Smart check results.
+  final Map<String, CardCheck> _cardChecks = {};
+  final Map<String, int> _cardFailures = {};
+  bool _liveSelfie = false;
+  bool _checking = false;
+
+  /// The courier chose to continue although the card number wasn't read;
+  /// the account then waits for the admin.
+  bool _numberOverride = false;
   bool _pledgeAccepted = false;
   final _signature = SignatureController(
     penStrokeWidth: 3,
@@ -44,22 +56,136 @@ class _RegisterCourierScreenState extends State<RegisterCourierScreen> {
     'nationalIdFront': ('البطاقة الوطنية - الوجه الأمامي', ImageSource.camera),
     'nationalIdBack': ('البطاقة الوطنية - الوجه الخلفي', ImageSource.camera),
     'residenceCard': ('بطاقة السكن', ImageSource.camera),
-    'selfie': ('صورة شخصية واضحة', ImageSource.camera),
+    'selfie': ('صورة شخصية حية (ابتسم ثم ارمش)', ImageSource.camera),
+  };
+
+  static const _cardKinds = {
+    'nationalIdFront': CardKind.nationalFront,
+    'nationalIdBack': CardKind.nationalBack,
+    'residenceCard': CardKind.residence,
   };
 
   Future<void> _take(String key, ImageSource source) async {
+    if (key == 'selfie') {
+      final bytes = await Navigator.push<Uint8List>(
+        context,
+        MaterialPageRoute(builder: (_) => const LiveSelfieScreen()),
+      );
+      if (bytes != null) {
+        setState(() {
+          _photos[key] = bytes;
+          _liveSelfie = true;
+        });
+      }
+      return;
+    }
     final x = await ImagePicker().pickImage(
       source: source,
-      imageQuality: 75,
-      maxWidth: 1600,
-      preferredCameraDevice: key == 'selfie'
-          ? CameraDevice.front
-          : CameraDevice.rear,
+      imageQuality: 85,
+      maxWidth: 2000,
+      preferredCameraDevice: CameraDevice.rear,
     );
-    if (x != null) {
-      final bytes = await x.readAsBytes();
-      setState(() => _photos[key] = bytes);
+    if (x == null) return;
+    final bytes = await x.readAsBytes();
+    setState(() => _checking = true);
+    CardCheck? check;
+    try {
+      check = await checkCard(bytes, _cardKinds[key]!);
+    } catch (_) {
+      check = null; // the checker failed on this phone: the admin decides
+    } finally {
+      if (mounted) setState(() => _checking = false);
     }
+    if (!mounted) return;
+    if (check != null && !check.isCard) {
+      final failures = (_cardFailures[key] ?? 0) + 1;
+      _cardFailures[key] = failures;
+      if (failures < 3) {
+        await showDialog<void>(
+          context: context,
+          builder: (c) => AlertDialog(
+            title: const Text('الصورة غير مقبولة'),
+            content: Text(check!.reason),
+            actions: [
+              FilledButton(
+                onPressed: () => Navigator.pop(c),
+                child: const Text('إعادة التصوير'),
+              ),
+            ],
+          ),
+        );
+        return;
+      }
+      // After several tries keep the photo; the admin will review it.
+      _snack('تم حفظ الصورة، وستراجعها الإدارة قبل تفعيل حسابك.');
+    }
+    setState(() {
+      _photos[key] = bytes;
+      if (check != null) _cardChecks[key] = check;
+      _numberOverride = false;
+    });
+  }
+
+  bool get _cardsOk =>
+      _cardKinds.keys.every((k) => _cardChecks[k]?.isCard ?? false);
+
+  Set<String> _numbersOf(List<String> keys) => {
+    for (final k in keys) ...?_cardChecks[k]?.numbers,
+  };
+
+  bool get _nationalIdMatches {
+    final typed = _nationalId.text.trim();
+    return _numbersOf([
+      'nationalIdFront',
+      'nationalIdBack',
+    ]).any((n) => n.contains(typed));
+  }
+
+  bool get _residenceMatches {
+    final typed = _residenceCard.text.trim().replaceAll(RegExp(r'[\s\-]'), '');
+    return _numbersOf(['residenceCard']).any((n) => n.contains(typed));
+  }
+
+  Map<String, dynamic> get _docCheck => {
+    'liveness': _liveSelfie,
+    'cards_ok': _cardsOk,
+    'nid_matches': _nationalIdMatches,
+    'nid_read': _numbersOf([
+      'nationalIdFront',
+      'nationalIdBack',
+    ]).any((n) => n.length >= 12),
+    'rid_matches': _residenceMatches,
+    'card_retries': _cardFailures,
+    'checker': 'mlkit-1',
+  };
+
+  /// Before the pledge: the typed national number should be on the card.
+  Future<bool> _confirmNumbers() async {
+    if (_nationalIdMatches || _numberOverride) return true;
+    final go = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('لم يتطابق الرقم الوطني'),
+        content: Text(
+          'لم نستطع قراءة الرقم ${_nationalId.text.trim()} من صور البطاقة '
+          'الوطنية. تأكد أنك كتبت الرقم صحيحاً، أو أعد تصوير البطاقة بإضاءة '
+          'جيدة وبدون لمعان.\n\nإذا تابعت بدون تطابق، يبقى حسابك بانتظار '
+          'مراجعة الإدارة.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(c, true),
+            child: const Text('متابعة وانتظار المراجعة'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(c, false),
+            child: const Text('تصحيح'),
+          ),
+        ],
+      ),
+    );
+    if (go == true) _numberOverride = true;
+    return go == true;
   }
 
   void _snack(String text) =>
@@ -98,11 +224,13 @@ class _RegisterCourierScreenState extends State<RegisterCourierScreen> {
         'p_national_id_number': _nationalId.text.trim(),
         'p_residence_card_number': _residenceCard.text.trim(),
         'p_doc_hashes': hashes,
+        'p_doc_check': _docCheck,
       });
     });
   }
 
-  void _next() {
+  Future<void> _next() async {
+    if (_checking) return;
     if (_step == 0 &&
         _name.text.trim().split(' ').where((p) => p.isNotEmpty).length < 3) {
       return _snack('اكتب الاسم الثلاثي');
@@ -115,6 +243,7 @@ class _RegisterCourierScreenState extends State<RegisterCourierScreen> {
         return _snack('اكتب رقم بطاقة السكن');
       }
       if (_photos.length < _docs.length) return _snack('أكمل كل الصور');
+      if (!await _confirmNumbers()) return;
     }
     if (_step == 2) {
       _submit();
@@ -230,10 +359,32 @@ class _RegisterCourierScreenState extends State<RegisterCourierScreen> {
                               fit: BoxFit.cover,
                             ),
                       title: Text(e.value.$1),
+                      subtitle: _photos[e.key] == null
+                          ? null
+                          : Text(
+                              e.key == 'selfie'
+                                  ? 'تم التحقق أنك شخص حقيقي'
+                                  : (_cardChecks[e.key]?.isCard ?? false)
+                                  ? 'تم التحقق من البطاقة'
+                                  : 'ستراجعها الإدارة',
+                            ),
                       trailing: _photos[e.key] == null
                           ? const Icon(Icons.chevron_left)
-                          : const Icon(Icons.check_circle, color: Colors.green),
-                      onTap: () => _take(e.key, e.value.$2),
+                          : (e.key == 'selfie' ||
+                                (_cardChecks[e.key]?.isCard ?? false))
+                          ? const Icon(Icons.verified, color: Colors.green)
+                          : const Icon(Icons.warning, color: Colors.orange),
+                      onTap: _checking ? null : () => _take(e.key, e.value.$2),
+                    ),
+                  ),
+                if (_checking)
+                  const Padding(
+                    padding: EdgeInsets.all(8),
+                    child: Column(
+                      children: [
+                        LinearProgressIndicator(),
+                        Text('جاري فحص الصورة...'),
+                      ],
                     ),
                   ),
                 const Text(

@@ -63,6 +63,7 @@ class ProfileScreen extends StatelessWidget {
                 subtitle: Text(c.phone, textDirection: TextDirection.ltr),
               ),
               const EmailSettingTile(),
+              const DeleteAccountTile(),
               ListTile(
                 leading: const Icon(Icons.verified_user),
                 title: const Text('حالة الحساب'),

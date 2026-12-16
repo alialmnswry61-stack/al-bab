@@ -1,0 +1,38 @@
+# Creates the private Google Play upload key, once. Run it from the Actions
+# tab ("Create Play upload key" -> Run workflow). Download the "upload-key"
+# file it makes (it is deleted after 1 day), then add its two values as
+# repository secrets QWK_UPLOAD_KEYSTORE_BASE64 and QWK_UPLOAD_PASSWORD.
+# Keep the downloaded file somewhere safe (for example Google Drive): it is
+# the key Google Play uses to know that updates come from you.
+name: Create Play upload key
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  key:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Create key
+        run: |
+          mkdir key
+          pass="$(openssl rand -hex 24)"
+          keytool -genkeypair -v -keystore key/upload.jks -storetype PKCS12 \
+            -alias upload -keyalg RSA -keysize 4096 -validity 10000 \
+            -storepass "$pass" -keypass "$pass" -dname "CN=QWK, C=IQ"
+          base64 -w0 key/upload.jks > key/QWK_UPLOAD_KEYSTORE_BASE64.txt
+          printf '%s' "$pass" > key/QWK_UPLOAD_PASSWORD.txt
+          keytool -list -v -keystore key/upload.jks -storepass "$pass" | grep -E 'SHA1|SHA256' > key/fingerprints.txt
+          rm key/upload.jks
+      - uses: actions/upload-artifact@v4
+        with:
+          name: upload-key
+          path: key/
+          retention-days: 1

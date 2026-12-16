@@ -22,7 +22,8 @@ android {
     }
 
     defaultConfig {
-        applicationId = "iq.albab.albab_merchant"
+        // Store ID of the app on Google Play (can never change once published).
+        applicationId = "iq.qwk.merchant"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
@@ -35,9 +36,12 @@ android {
         versionName = flutter.versionName
     }
 
-    // TEST signing key shared by the apps (apps/signing/test-release.jks), so a
-    // new test build installs over the previous one. Replace it with a private
-    // key kept outside the repository before publishing on Google Play.
+    // Two keys:
+    //  - test: shared test key in the repository, for the APKs testers install.
+    //  - upload: the private Google Play upload key. CI decodes it from the
+    //    QWK_UPLOAD_KEYSTORE_BASE64 secret and sets QWK_UPLOAD_KEYSTORE and
+    //    QWK_UPLOAD_PASSWORD only while building the store bundle (AAB).
+    val uploadKeystore = System.getenv("QWK_UPLOAD_KEYSTORE")
     signingConfigs {
         create("test") {
             storeFile = file("../../../signing/test-release.jks")
@@ -45,11 +49,20 @@ android {
             keyAlias = "albab"
             keyPassword = "albabtest"
         }
+        if (!uploadKeystore.isNullOrEmpty()) {
+            create("upload") {
+                storeFile = file(uploadKeystore)
+                storePassword = System.getenv("QWK_UPLOAD_PASSWORD")
+                keyAlias = "upload"
+                keyPassword = System.getenv("QWK_UPLOAD_PASSWORD")
+            }
+        }
     }
 
     buildTypes {
         release {
-            signingConfig = signingConfigs.getByName("test")
+            signingConfig = signingConfigs.findByName("upload")
+                ?: signingConfigs.getByName("test")
         }
         debug {
             signingConfig = signingConfigs.getByName("test")

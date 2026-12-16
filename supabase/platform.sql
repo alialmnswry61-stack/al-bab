@@ -14,6 +14,11 @@ create policy uploads_insert_own on storage.objects for insert to authenticated
   with check (bucket_id = 'uploads' and (storage.foldername(name))[1] = auth.uid()::text);
 
 -- Owner and admin see everything; couriers also see order receipts and shop photos.
+-- The admin removes a deleted account's files.
+drop policy if exists uploads_delete_admin on storage.objects;
+create policy uploads_delete_admin on storage.objects for delete to authenticated
+  using (bucket_id = 'uploads' and public.is_admin());
+
 drop policy if exists uploads_read on storage.objects;
 create policy uploads_read on storage.objects for select to authenticated
   using (bucket_id = 'uploads' and (

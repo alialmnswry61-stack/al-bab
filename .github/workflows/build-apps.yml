@@ -38,6 +38,10 @@ jobs:
     needs: database-tests
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    env:
+      # Each run gets a higher version number (Google Play needs it).
+      BUILD_ARGS: --build-number=${{ github.run_number }} --build-name=1.0.${{ github.run_number }}
+      HAS_UPLOAD_KEY: ${{ secrets.QWK_UPLOAD_KEYSTORE_BASE64 != '' }}
     steps:
       - uses: actions/checkout@v5
 
@@ -58,33 +62,54 @@ jobs:
 
       - name: Build merchant APK
         working-directory: apps/merchant
-        run: flutter build apk --release
+        run: flutter build apk --release $BUILD_ARGS
 
       - name: Build courier APK
         working-directory: apps/courier
-        run: flutter build apk --release
+        run: flutter build apk --release $BUILD_ARGS
 
       - name: Build admin APK
         working-directory: apps/admin
-        run: flutter build apk --release
+        run: flutter build apk --release $BUILD_ARGS
 
       - name: Collect APKs
         run: |
           mkdir -p out
-          cp apps/merchant/build/app/outputs/flutter-apk/app-release.apk out/albab-merchant.apk
-          cp apps/courier/build/app/outputs/flutter-apk/app-release.apk out/albab-courier.apk
-          cp apps/admin/build/app/outputs/flutter-apk/app-release.apk out/albab-admin.apk
+          cp apps/merchant/build/app/outputs/flutter-apk/app-release.apk out/qwk-merchant.apk
+          cp apps/courier/build/app/outputs/flutter-apk/app-release.apk out/qwk-courier.apk
+          cp apps/admin/build/app/outputs/flutter-apk/app-release.apk out/qwk-admin.apk
+
+      # Google Play bundles, signed with the private upload key. Skipped until
+      # the QWK_UPLOAD_KEYSTORE_BASE64 and QWK_UPLOAD_PASSWORD secrets exist
+      # (made by the "Create Play upload key" workflow).
+      - name: Build store bundles (AAB)
+        if: env.HAS_UPLOAD_KEY == 'true'
+        env:
+          QWK_UPLOAD_KEYSTORE_BASE64: ${{ secrets.QWK_UPLOAD_KEYSTORE_BASE64 }}
+          QWK_UPLOAD_PASSWORD: ${{ secrets.QWK_UPLOAD_PASSWORD }}
+        run: |
+          export QWK_UPLOAD_KEYSTORE="$RUNNER_TEMP/upload.jks"
+          echo "$QWK_UPLOAD_KEYSTORE_BASE64" | base64 -d > "$QWK_UPLOAD_KEYSTORE"
+          (cd apps/courier && flutter build appbundle --release $BUILD_ARGS)
+          (cd apps/merchant && flutter build appbundle --release $BUILD_ARGS)
+          cp apps/courier/build/app/outputs/bundle/release/app-release.aab out/qwk-courier-store.aab
+          cp apps/merchant/build/app/outputs/bundle/release/app-release.aab out/qwk-merchant-store.aab
+          rm -f "$QWK_UPLOAD_KEYSTORE"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: albab-apks
-          path: out/*.apk
+          name: qwk-apps
+          path: out/*
 
       - name: Publish test release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="test-${{ github.run_number }}"
-          gh release create "$tag" out/*.apk --prerelease --target "${{ github.sha }}" \
+          notes="qwk-merchant.apk: تطبيق المحلات. qwk-courier.apk: تطبيق المندوب. qwk-admin.apk: الإدارة."
+          if ls out/*.aab >/dev/null 2>&1; then
+            notes="$notes ملفات .aab للرفع على Google Play فقط (لا تُثبّت على الهاتف)."
+          fi
+          gh release create "$tag" out/* --prerelease --target "${{ github.sha }}" \
             --title "نسخة تجريبية ${{ github.run_number }}" \
-            --notes "albab-merchant.apk: تطبيق المحلات. albab-courier.apk: تطبيق المندوب. albab-admin.apk: الإدارة."
+            --notes "$notes"

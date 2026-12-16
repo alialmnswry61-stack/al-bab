@@ -102,6 +102,12 @@ alter table couriers add column if not exists reviewed boolean not null default 
 alter table couriers add column if not exists reviewed_at timestamptz;
 alter table merchants add column if not exists reviewed boolean not null default true;
 alter table couriers add column if not exists email text;
+-- Results of the smart document check done on the courier's phone (live
+-- selfie, card photos, card number read from the card). Shown to the admin.
+alter table couriers add column if not exists doc_check jsonb not null default '{}';
+-- "Delete my account" (required by Google Play); the admin erases the data.
+alter table couriers add column if not exists deletion_requested_at timestamptz;
+alter table merchants add column if not exists deletion_requested_at timestamptz;
 alter table merchants add column if not exists email text;
 alter table profiles add column if not exists email text;
 alter table merchants add column if not exists reviewed_at timestamptz;
@@ -437,6 +443,7 @@ $$;
 
 drop function if exists register_courier(text, text, text, text, text, text, boolean);
 drop function if exists register_courier(text, text, text, text, text, text, boolean, text);
+drop function if exists register_courier(text, text, text, text, text, text, boolean, text, text, text, text[]);
 drop function if exists create_order(uuid, text, int, text, text, text);
 
 -- Card numbers typed in Arabic or English digits, without spaces or dashes.
@@ -457,9 +464,16 @@ create or replace function register_courier(p_name text, p_national_id_front_pat
                                             p_referrer_phone text default null,
                                             p_national_id_number text default null,
                                             p_residence_card_number text default null,
-                                            p_doc_hashes text[] default '{}')
+                                            p_doc_hashes text[] default '{}',
+                                            p_doc_check jsonb default '{}')
 returns text language plpgsql security definer set search_path = public as $$
 declare uid uuid := auth.uid(); existing text; ref couriers%rowtype; st text;
+  -- The smart check passed: live selfie, real card photos, and the national
+  -- number read from the card matches the typed one. Otherwise the account
+  -- waits for the admin even when auto approval is on.
+  checked boolean := coalesce((p_doc_check->>'liveness')::boolean, false)
+    and coalesce((p_doc_check->>'cards_ok')::boolean, false)
+    and coalesce((p_doc_check->>'nid_matches')::boolean, false);
   nid text := normalize_doc_number(p_national_id_number);
   rid text := normalize_doc_number(p_residence_card_number);
   hashes text[] := array(select distinct h from unnest(coalesce(p_doc_hashes, '{}')) h
@@ -500,19 +514,20 @@ begin
     if ref.id = uid then perform fail('لا يمكنك دعوة نفسك'); end if;
   end if;
 
-  select case when auto_approve then 'active' else 'pending' end into st from settings where id = 1;
+  select case when auto_approve and checked then 'active' else 'pending' end into st from settings where id = 1;
   insert into profiles (id, role) values (uid, 'courier') on conflict (id) do nothing;
   insert into couriers (id, name, phone, national_id_front_path, national_id_back_path,
                         residence_card_path, selfie_path, signature_path, pledge_text,
                         referred_by, referrer_name, referrer_phone,
                         national_id_number, residence_card_number, doc_hashes,
-                        status, status_note, reviewed, approved_at, email)
+                        status, status_note, reviewed, approved_at, email, doc_check)
   values (uid, left(trim(p_name), 80), account_phone(), p_national_id_front_path, p_national_id_back_path,
           p_residence_card_path, p_selfie_path, p_signature_path,
           'أنا ' || left(trim(p_name), 80) || ' ' || courier_pledge(),
           ref.id, ref.name, ref.phone, nid, rid, hashes,
-          st, '', false, case when st = 'active' then now() end, account_email())
-  on conflict (id) do update set name = excluded.name,
+          st, '', false, case when st = 'active' then now() end, account_email(),
+          coalesce(p_doc_check, '{}'))
+  on conflict (id) do update set name = excluded.name, doc_check = excluded.doc_check,
     national_id_front_path = excluded.national_id_front_path,
     national_id_back_path = excluded.national_id_back_path,
     residence_card_path = excluded.residence_card_path, selfie_path = excluded.selfie_path,
@@ -923,6 +938,65 @@ begin
   get diagnostics n = row_count;
   if n = 0 then perform fail('الحساب غير موجود'); end if;
   perform post_system_message(p_id, 'طلبت الإدارة تعديل معلوماتك: ' || note);
+end $$;
+
+-- "Delete my account": the courier or shop asks; the account stops and the
+-- admin settles any balance, then erases the data (erase_account).
+create or replace function request_account_deletion(p_reason text default '') returns void
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := auth.uid(); r text := my_role();
+begin
+  if uid is null then perform fail('يجب تسجيل الدخول'); end if;
+  if r = 'courier' then
+    if exists (select 1 from couriers where id = uid and active_order_id is not null) then
+      perform fail('أنهِ الطلب الحالي أولاً');
+    end if;
+    update couriers set deletion_requested_at = now(), online = false, status = 'suspended',
+      status_note = 'طلب صاحب الحساب حذفه' where id = uid;
+  elsif r = 'merchant' then
+    update merchants set deletion_requested_at = now(), status = 'suspended',
+      status_note = 'طلب صاحب الحساب حذفه' where id = uid;
+  else
+    perform fail('لا يمكن حذف هذا الحساب من التطبيق');
+  end if;
+  insert into messages (user_id, sender, body) values (uid, 'user',
+    'أطلب حذف حسابي وبياناتي.' || case when coalesce(trim(p_reason), '') = '' then '' else ' السبب: ' || left(trim(p_reason), 300) end);
+end $$;
+
+-- Admin erases a courier's or shop's personal data (files are removed by the
+-- admin app first). Orders and wallet records stay for the accounts, without
+-- names or phones, and the login is disabled so the phone can sign up again.
+create or replace function erase_account(p_kind text, p_id uuid) returns void
+language plpgsql security definer set search_path = public, auth as $$
+begin
+  perform require_role('admin');
+  if p_kind = 'courier' then
+    if exists (select 1 from couriers where id = p_id and active_order_id is not null) then
+      perform fail('المندوب يوصل طلباً الآن');
+    end if;
+    update couriers set name = 'حساب محذوف', phone = '', national_id_front_path = '', national_id_back_path = '',
+      residence_card_path = '', selfie_path = '', signature_path = '', pledge_text = '', photo_path = null,
+      national_id_number = null, residence_card_number = null, doc_hashes = '{}', doc_check = '{}', email = null,
+      lat = null, lng = null, online = false, status = 'rejected', status_note = 'حُذف الحساب',
+      referrer_name = null, referrer_phone = null
+    where id = p_id;
+    if not found then perform fail('الحساب غير موجود'); end if;
+    delete from courier_locations where courier_id = p_id;
+    update topup_requests set receipt_path = '' where courier_id = p_id;
+    update orders set courier_name = 'حساب محذوف', courier_phone = '' where courier_id = p_id;
+  elsif p_kind = 'merchant' then
+    update merchants set name = 'حساب محذوف', phone = '', address = '', photo_path = null, email = null,
+      status = 'rejected', status_note = 'حُذف الحساب'
+    where id = p_id;
+    if not found then perform fail('الحساب غير موجود'); end if;
+  else
+    perform fail('نوع الحساب غير صحيح');
+  end if;
+  delete from messages where user_id = p_id;
+  update profiles set email = null where id = p_id;
+  update auth.users set email = 'deleted-' || p_id || '@deleted.qwk.app', phone = null,
+    raw_user_meta_data = '{}', encrypted_password = ''
+  where id = p_id;
 end $$;
 
 -- Admin records a top-up after receiving the money (cash, Zain Cash, Qi Card).

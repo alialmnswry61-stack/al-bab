@@ -4,6 +4,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../api.dart';
 import '../models/models.dart';
+import 'common_widgets.dart';
 import 'logo.dart';
 import 'phone_login_screen.dart';
 
@@ -384,4 +385,61 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
       ),
     );
   }
+}
+
+/// "Delete my account" (required by Google Play). The account stops at once
+/// and the administration erases the data after settling any balance.
+class DeleteAccountTile extends StatelessWidget {
+  const DeleteAccountTile({super.key});
+
+  Future<void> _ask(BuildContext context) async {
+    final reason = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('حذف الحساب'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text(
+              'سيتوقف حسابك فوراً، وتحذف الإدارة بياناتك وصورك بعد تسوية أي '
+              'رصيد متبقٍ. لا يمكن التراجع بعد الحذف.',
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: reason,
+              decoration: const InputDecoration(labelText: 'السبب (اختياري)'),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(c, false),
+            child: const Text('إلغاء'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.red),
+            onPressed: () => Navigator.pop(c, true),
+            child: const Text('احذف حسابي'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !context.mounted) return;
+    await runWithFeedback(
+      context,
+      () => AlBabApi.instance.rpc('request_account_deletion', {
+        'p_reason': reason.text.trim(),
+      }),
+      success: 'تم إرسال طلب حذف الحساب',
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => ListTile(
+    leading: const Icon(Icons.delete_forever, color: Colors.red),
+    title: const Text('حذف الحساب', style: TextStyle(color: Colors.red)),
+    subtitle: const Text('حذف حسابك وبياناتك من QWK'),
+    onTap: () => _ask(context),
+  );
 }

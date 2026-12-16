@@ -68,7 +68,11 @@ class Merchant {
       statusNote = r['status_note'] ?? '',
       reviewed = r['reviewed'] != false,
       email = r['email'],
+      deletionRequestedAt = _ts(r['deletion_requested_at']),
       createdAt = _ts(r['created_at']);
+
+  /// The owner asked to delete the account.
+  final DateTime? deletionRequestedAt;
 
   /// Verified email, if the owner added one.
   final String? email;
@@ -118,7 +122,15 @@ class Courier {
       nationalIdNumber = r['national_id_number'],
       residenceCardNumber = r['residence_card_number'],
       email = r['email'],
+      deletionRequestedAt = _ts(r['deletion_requested_at']),
+      docCheck = (r['doc_check'] as Map?)?.cast<String, dynamic>() ?? const {},
       photoPath = r['photo_path'];
+
+  /// The owner asked to delete the account.
+  final DateTime? deletionRequestedAt;
+
+  /// Results of the smart document check made on the courier's phone.
+  final Map<String, dynamic> docCheck;
 
   /// Verified email, if the courier added one.
   final String? email;

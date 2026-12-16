@@ -280,9 +280,10 @@ insert into auth.users (id, phone) values
 \set C7 '''00000000-0000-0000-0000-0000000000c7'''
 \set M2 '''00000000-0000-0000-0000-0000000000d1'''
 select pg_temp.as_user(:C6);
-create or replace function pg_temp.reg(u text, nid text, rid text, hashes text[], ref text default null) returns text
+create or replace function pg_temp.reg(u text, nid text, rid text, hashes text[], ref text default null,
+                                      chk jsonb default '{"liveness": true, "cards_ok": true, "nid_matches": true}') returns text
 language sql as $$ select register_courier('مندوب جديد', u||'/a', u||'/b', u||'/r', u||'/s', u||'/sig', true, ref,
-                                           nid, rid, hashes) $$;
+                                           nid, rid, hashes, chk) $$;
 select pg_temp.expect_error($$select pg_temp.reg('00000000-0000-0000-0000-0000000000c6', '1234', 'R1', '{}')$$, '12 رقماً');
 select pg_temp.expect_error($$select pg_temp.reg('00000000-0000-0000-0000-0000000000c6', '000000000031', 'Z9999', '{}')$$, 'البطاقة الوطنية هذا مستخدم');
 select pg_temp.expect_error($$select pg_temp.reg('00000000-0000-0000-0000-0000000000c6', '199900000001', 'R000000000031', '{}')$$, 'السكن هذا مستخدم');
@@ -345,5 +346,25 @@ reset role;
 select pg_temp.as_user('00000000-0000-0000-0000-0000000000e1');
 select register_merchant('محل البريد', 'market', '', 32.0, 44.3);
 select pg_temp.check((select email from merchants where id = '00000000-0000-0000-0000-0000000000e1') = 'shop@gmail.com', 'signup email saved');
+
+-- Smart check not passed: waits for the admin even with auto approval.
+reset role;
+insert into auth.users (id, phone) values ('00000000-0000-0000-0000-0000000000c8', '9647700000030');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000c8');
+select pg_temp.check(pg_temp.reg('00000000-0000-0000-0000-0000000000c8', '199900000008', 'Z888', '{}', null,
+  '{"liveness": true, "cards_ok": true, "nid_matches": false}') = 'pending', 'failed smart check waits for admin');
+select pg_temp.check((select doc_check->>'nid_matches' from couriers where id = '00000000-0000-0000-0000-0000000000c8') = 'false', 'check saved');
+
+-- Delete my account, then the admin erases the data.
+select pg_temp.as_user(:C6);
+select request_account_deletion('سافرت');
+select pg_temp.check((select deletion_requested_at is not null and status = 'suspended' from couriers where id = :C6), 'deletion requested');
+select pg_temp.check((select count(*) from messages where user_id = :C6 and body like 'أطلب حذف حسابي%') = 1, 'admin told');
+select pg_temp.expect_error($$select erase_account('courier', '00000000-0000-0000-0000-0000000000c6')$$, 'صلاحية');
+select pg_temp.as_user(:A);
+select erase_account('courier', :C6);
+select pg_temp.check((select name = 'حساب محذوف' and national_id_number is null and phone = '' from couriers where id = :C6), 'courier data erased');
+select pg_temp.check((select count(*) from messages where user_id = :C6) = 0, 'messages erased');
+select pg_temp.check(not phone_registered('07700000008'), 'phone free again');
 
 \echo 'ALL DATABASE TESTS PASSED'

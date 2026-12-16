@@ -96,6 +96,7 @@ class _ShopSettingsScreenState extends State<ShopSettingsScreen> {
                 subtitle: Text(m.phone, textDirection: TextDirection.ltr),
               ),
               const EmailSettingTile(),
+              const DeleteAccountTile(),
               ListTile(
                 leading: const Icon(Icons.category),
                 title: const Text('النوع'),

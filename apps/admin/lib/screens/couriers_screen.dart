@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:al_bab_core/al_bab_core.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 class CouriersScreen extends StatelessWidget {
   const CouriersScreen({super.key});
@@ -333,6 +334,32 @@ class CourierDetailScreen extends StatelessWidget {
                         subtitle: Text(c.statusNote),
                       ),
                     ),
+                  if (c.deletionRequestedAt != null)
+                    Card(
+                      color: Colors.red.shade50,
+                      child: ListTile(
+                        leading: const Icon(
+                          Icons.delete_forever,
+                          color: Colors.red,
+                        ),
+                        title: Text(
+                          'طلب حذف حسابه في ${formatDateTime(c.deletionRequestedAt)}',
+                        ),
+                        subtitle: const Text(
+                          'سوِّ رصيده أولاً، ثم احذف بياناته.',
+                        ),
+                        trailing: c.name == 'حساب محذوف'
+                            ? const Text('تم الحذف')
+                            : FilledButton(
+                                style: FilledButton.styleFrom(
+                                  backgroundColor: Colors.red,
+                                ),
+                                onPressed: () =>
+                                    eraseAccount(context, 'courier', c.id),
+                                child: const Text('حذف البيانات'),
+                              ),
+                      ),
+                    ),
                   _InvitedBy(courierId: c.id),
                   const SizedBox(height: 12),
                   _LiveRoute(courier: c),
@@ -412,17 +439,16 @@ class CourierDetailScreen extends StatelessWidget {
                     'المستمسكات',
                     style: Theme.of(context).textTheme.titleMedium,
                   ),
+                  _SmartCheck(c.docCheck),
                   const SizedBox(height: 8),
                   Wrap(
                     spacing: 12,
                     runSpacing: 12,
                     children: [
                       _Doc('البطاقة الوطنية (وجه)', c.nationalIdFrontPath),
+                      _Doc('السيلفي الحي (قارنه بصورة البطاقة)', c.selfiePath),
                       _Doc('البطاقة الوطنية (ظهر)', c.nationalIdBackPath),
                       _Doc('بطاقة السكن', c.residenceCardPath),
-                      if (c.photoPath != null)
-                        _Doc('الصورة الشخصية الحالية', c.photoPath),
-                      _Doc('سيلفي التسجيل (للهوية)', c.selfiePath),
                     ],
                   ),
                   const SizedBox(height: 24),
@@ -503,6 +529,79 @@ class CourierDetailScreen extends StatelessWidget {
           },
         );
       },
+    );
+  }
+}
+
+/// What the smart checker on the courier's phone found at signup.
+class _SmartCheck extends StatelessWidget {
+  const _SmartCheck(this.check);
+  final Map<String, dynamic> check;
+
+  @override
+  Widget build(BuildContext context) {
+    if (check.isEmpty) {
+      return const Card(
+        child: ListTile(
+          leading: Icon(Icons.help_outline),
+          title: Text('المدقق الذكي'),
+          subtitle: Text('سجّل قبل إضافة المدقق الذكي. راجع الصور بنفسك.'),
+        ),
+      );
+    }
+    Widget row(String key, String ok, String bad) {
+      final passed = check[key] == true;
+      return ListTile(
+        dense: true,
+        leading: Icon(
+          passed ? Icons.check_circle : Icons.cancel,
+          color: passed ? Colors.green : Colors.red,
+        ),
+        title: Text(passed ? ok : bad),
+      );
+    }
+
+    return Card(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Padding(
+            padding: EdgeInsets.fromLTRB(16, 12, 16, 0),
+            child: Text(
+              'المدقق الذكي (على هاتف المندوب)',
+              style: TextStyle(fontWeight: FontWeight.bold),
+            ),
+          ),
+          row(
+            'liveness',
+            'السيلفي حي: ابتسم ورمش أمام الكاميرا',
+            'لم يجتز فحص السيلفي الحي',
+          ),
+          row(
+            'cards_ok',
+            'الصور الثلاث بطاقات حقيقية الشكل',
+            'صورة بطاقة أو أكثر لم تُعرف كبطاقة',
+          ),
+          row(
+            'nid_matches',
+            'الرقم الوطني المقروء من البطاقة يطابق المكتوب',
+            'الرقم الوطني لم يُقرأ من البطاقة أو لا يطابق',
+          ),
+          row(
+            'rid_matches',
+            'رقم بطاقة السكن مقروء ومطابق',
+            'رقم بطاقة السكن لم يُقرأ (طبيعي إذا كان بالعربي)',
+          ),
+          const Padding(
+            padding: EdgeInsets.fromLTRB(16, 0, 16, 12),
+            child: Text(
+              'قارن وجه السيلفي بصورة البطاقة بنفسك. المدقق لا يستطيع إثبات أن '
+              'البطاقة أصلية.',
+              style: TextStyle(fontSize: 12),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -691,4 +790,49 @@ Future<void> requestChanges(
     }),
     success: 'تم إرسال طلب التعديل',
   );
+}
+
+/// Erases a courier's or shop's data after they asked to delete the account:
+/// removes their uploaded files, then their personal details.
+Future<void> eraseAccount(BuildContext context, String kind, String id) async {
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (c) => AlertDialog(
+      title: const Text('حذف بيانات الحساب نهائياً؟'),
+      content: const Text(
+        'تُحذف الصور والمستمسكات والرسائل والاسم والهاتف. تبقى الطلبات '
+        'وسجل المحفظة للحسابات بدون اسم. لا يمكن التراجع.',
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(c, false),
+          child: const Text('إلغاء'),
+        ),
+        FilledButton(
+          style: FilledButton.styleFrom(backgroundColor: Colors.red),
+          onPressed: () => Navigator.pop(c, true),
+          child: const Text('حذف نهائي'),
+        ),
+      ],
+    ),
+  );
+  if (ok != true || !context.mounted) return;
+  await runWithFeedback(context, () async {
+    final bucket = Supabase.instance.client.storage.from('uploads');
+    final paths = <String>[];
+    Future<void> collect(String folder) async {
+      for (final f in await bucket.list(path: folder)) {
+        final path = '$folder/${f.name}';
+        if (f.id == null) {
+          await collect(path); // a sub-folder, such as receipts
+        } else {
+          paths.add(path);
+        }
+      }
+    }
+
+    await collect(id);
+    if (paths.isNotEmpty) await bucket.remove(paths);
+    await AlBabApi.instance.rpc('erase_account', {'p_kind': kind, 'p_id': id});
+  }, success: 'تم حذف بيانات الحساب');
 }

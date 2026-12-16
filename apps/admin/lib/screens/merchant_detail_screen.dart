@@ -49,6 +49,29 @@ class MerchantDetailScreen extends StatelessWidget {
                       (m.reviewed ? '' : ' • لم تتم مراجعته بعد'),
                 ),
               ),
+              if (m.deletionRequestedAt != null)
+                Card(
+                  color: Colors.red.shade50,
+                  child: ListTile(
+                    leading: const Icon(
+                      Icons.delete_forever,
+                      color: Colors.red,
+                    ),
+                    title: Text(
+                      'طلب حذف حسابه في ${formatDateTime(m.deletionRequestedAt)}',
+                    ),
+                    trailing: m.name == 'حساب محذوف'
+                        ? const Text('تم الحذف')
+                        : FilledButton(
+                            style: FilledButton.styleFrom(
+                              backgroundColor: Colors.red,
+                            ),
+                            onPressed: () =>
+                                eraseAccount(context, 'merchant', m.id),
+                            child: const Text('حذف البيانات'),
+                          ),
+                  ),
+                ),
               if (m.status == AccountStatus.needs_changes)
                 Card(
                   color: Colors.orange.shade50,
