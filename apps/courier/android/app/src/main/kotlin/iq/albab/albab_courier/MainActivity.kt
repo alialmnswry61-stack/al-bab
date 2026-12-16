@@ -10,7 +10,15 @@ import android.content.pm.PackageManager
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.ImageFormat
+import android.graphics.Matrix
+import android.graphics.Rect
+import android.graphics.YuvImage
+import android.media.AudioAttributes
 import android.media.AudioManager
+import java.io.ByteArrayOutputStream
 import android.media.MediaPlayer
 import android.media.ToneGenerator
 import android.os.Build
@@ -29,6 +37,7 @@ import io.flutter.plugin.common.MethodChannel
 /// vibration, silent-mode check, and keeping the screen on while online.
 class MainActivity : FlutterActivity() {
     private var tones: ToneGenerator? = null
+    private var engine: MediaPlayer? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -65,13 +74,46 @@ class MainActivity : FlutterActivity() {
                         }
                         "engineSound" -> {
                             // Motorbike sound of the opening animation (res/raw/engine.ogg).
+                            // The player is kept in a field: a player nobody holds
+                            // can be garbage collected and fall silent.
                             try {
-                                MediaPlayer.create(this, R.raw.engine)?.apply {
-                                    setOnCompletionListener { it.release() }
+                                engine?.release()
+                                engine = MediaPlayer.create(
+                                    this,
+                                    R.raw.engine,
+                                    AudioAttributes.Builder()
+                                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                                        .build(),
+                                    0,
+                                )?.apply {
+                                    setOnCompletionListener {
+                                        it.release()
+                                        if (engine === it) engine = null
+                                    }
                                     start()
                                 }
                             } catch (_: Exception) {}
                             result.success(null)
+                        }
+                        "nv21ToJpeg" -> {
+                            // A camera frame (NV21) to an upright JPEG; used for the
+                            // live selfie when the camera can't take a still photo.
+                            val bytes = call.argument<ByteArray>("bytes")!!
+                            val w = call.argument<Int>("width")!!
+                            val h = call.argument<Int>("height")!!
+                            val rotation = call.argument<Int>("rotation") ?: 0
+                            val raw = ByteArrayOutputStream()
+                            YuvImage(bytes, ImageFormat.NV21, w, h, null)
+                                .compressToJpeg(Rect(0, 0, w, h), 92, raw)
+                            val bmp = BitmapFactory.decodeByteArray(raw.toByteArray(), 0, raw.size())
+                            val upright = Bitmap.createBitmap(
+                                bmp, 0, 0, bmp.width, bmp.height,
+                                Matrix().apply { postRotate(rotation.toFloat()) }, true,
+                            )
+                            val out = ByteArrayOutputStream()
+                            upright.compress(Bitmap.CompressFormat.JPEG, 92, out)
+                            result.success(out.toByteArray())
                         }
                         "vibrate" -> {
                             val ms = (call.argument<Int>("ms") ?: 400).toLong()

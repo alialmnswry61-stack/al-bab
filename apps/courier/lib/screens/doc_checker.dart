@@ -8,6 +8,8 @@ import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../device.dart';
+
 /// Smart document check, done on the phone with Google ML Kit (free, works
 /// offline). It makes cheating harder; it cannot prove a card is genuine,
 /// which needs the government's records, so the admin still reviews.
@@ -171,6 +173,10 @@ class _LiveSelfieScreenState extends State<LiveSelfieScreen> {
   int _framesWithoutFace = 0;
   int _frameErrors = 0;
 
+  /// The last camera frame (NV21) and its rotation, kept so the selfie can
+  /// be made from it when the camera can't take a still photo.
+  ({Uint8List bytes, int width, int height, int rotation})? _lastFrame;
+
   @override
   void initState() {
     super.initState();
@@ -250,6 +256,12 @@ class _LiveSelfieScreenState extends State<LiveSelfieScreen> {
     } else {
       return null;
     }
+    _lastFrame = (
+      bytes: bytes,
+      width: image.width,
+      height: image.height,
+      rotation: rotation.rawValue,
+    );
     return InputImage.fromBytes(
       bytes: bytes,
       metadata: InputImageMetadata(
@@ -353,23 +365,43 @@ class _LiveSelfieScreenState extends State<LiveSelfieScreen> {
   }
 
   Future<void> _capture({required bool live}) async {
+    final frame = _lastFrame;
     setState(() => _step = _Step.done);
     await _stop();
+    Uint8List? bytes;
     try {
       final shot = await _camera!.takePicture();
-      final bytes = await shot.readAsBytes();
-      final count = await countFaces(bytes);
-      if (!mounted) return;
-      if (count > 1 || (live && count == 0)) {
-        setState(() {
-          _error = 'لم تظهر الصورة وجهاً واحداً واضحاً. أعد المحاولة.';
-        });
-        return;
-      }
-      Navigator.pop(context, LiveSelfieResult(bytes, live: live));
-    } catch (e) {
-      if (mounted) setState(() => _error = 'تعذر التقاط الصورة: $e');
+      bytes = await shot.readAsBytes();
+    } catch (_) {
+      bytes = null; // some phones fail here; use the last camera frame
     }
+    if (bytes == null && frame != null) {
+      bytes = await Device.nv21ToJpeg(
+        frame.bytes,
+        frame.width,
+        frame.height,
+        frame.rotation,
+      );
+    }
+    if (!mounted) return;
+    if (bytes == null) {
+      setState(() => _error = 'تعذر التقاط الصورة. أعد المحاولة.');
+      return;
+    }
+    var count = 1;
+    try {
+      count = await countFaces(bytes);
+    } catch (_) {
+      count = 1; // the check failed on this phone: the admin looks instead
+    }
+    if (!mounted) return;
+    if (count > 1 || (live && count == 0)) {
+      setState(() {
+        _error = 'لم تظهر الصورة وجهاً واحداً واضحاً. أعد المحاولة.';
+      });
+      return;
+    }
+    Navigator.pop(context, LiveSelfieResult(bytes, live: live));
   }
 
   Future<void> _retry() async {

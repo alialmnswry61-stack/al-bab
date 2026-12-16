@@ -21,7 +21,7 @@ class _CourierSplashState extends State<CourierSplash>
     with SingleTickerProviderStateMixin {
   late final _c = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 5000),
+    duration: const Duration(milliseconds: 6500),
   );
 
   @override
@@ -59,19 +59,19 @@ class _CourierSplashState extends State<CourierSplash>
             builder: (context, _) {
               final t = _c.value;
               // Slow approach from the far end of the road to the viewer.
-              final near = _part(t, 0.03, 0.72, Curves.easeInOutSine);
+              final near = _part(t, 0.03, 0.76, Curves.easeInOutSine);
               final scale = 0.08 + 0.92 * near;
               final bikeCenterY = horizon + (h * 0.43 - horizon) * near;
               // Gentle engine bob while riding, calm once it has arrived.
               final bob = math.sin(t * 70) * 2.2 * (1 - near * 0.8);
               // Welcoming nod: tilts forward and back once on arrival.
-              final nod = math.sin(_part(t, 0.70, 0.84) * math.pi) * -0.07;
+              final nod = math.sin(_part(t, 0.76, 0.88) * math.pi) * -0.07;
               final glow = _part(t, 0.1, 0.7);
-              final hello = _part(t, 0.66, 0.80, Curves.easeOut);
-              final mark = _part(t, 0.74, 0.90, Curves.easeOutBack);
-              final markFade = _part(t, 0.74, 0.84);
+              final hello = _part(t, 0.72, 0.84, Curves.easeOut);
+              final mark = _part(t, 0.78, 0.92, Curves.easeOutBack);
+              final markFade = _part(t, 0.78, 0.86);
               // The road scrolls toward the viewer, slowing as the bike stops.
-              final roadPhase = 2.6 * _part(t, 0.0, 0.78, Curves.easeOutQuad);
+              final roadPhase = 2.6 * _part(t, 0.0, 0.80, Curves.easeOutQuad);
               final fadeIn = _part(t, 0.0, 0.08);
               return Opacity(
                 opacity: fadeIn,

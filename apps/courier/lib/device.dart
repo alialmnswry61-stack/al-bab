@@ -14,6 +14,25 @@ class Device {
   /// Motorbike engine sound of the opening animation.
   static Future<void> engineSound() => _call('engineSound');
 
+  /// A camera frame in NV21 turned into an upright JPEG (null on failure).
+  static Future<Uint8List?> nv21ToJpeg(
+    Uint8List bytes,
+    int width,
+    int height,
+    int rotation,
+  ) async {
+    try {
+      return await _ch.invokeMethod<Uint8List>('nv21ToJpeg', {
+        'bytes': bytes,
+        'width': width,
+        'height': height,
+        'rotation': rotation,
+      });
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Short sounds on the alarm volume: "offer", "tick" or "urgent".
   static Future<void> tone(String kind) => _call('tone', {'kind': kind});
 
