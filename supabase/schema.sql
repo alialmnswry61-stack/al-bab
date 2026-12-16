@@ -886,10 +886,12 @@ begin
     and (select count(*) from orders o where o.courier_id = c.id and o.status = 'delivered'
          and o.delivered_at > now() - interval '30 days') >= s.badge_courier_orders
     and not exists (select 1 from wallet_transactions w where w.courier_id = c.id and w.type = 'fine'
-                    and w.created_at > now() - interval '30 days');
+                    and w.created_at > now() - interval '30 days')
+  where true;  -- Supabase refuses an UPDATE without WHERE
   update merchants m set featured = m.status = 'active'
     and (select count(*) from orders o where o.merchant_id = m.id and o.status = 'delivered'
-         and o.delivered_at > now() - interval '30 days') >= s.badge_merchant_orders;
+         and o.delivered_at > now() - interval '30 days') >= s.badge_merchant_orders
+  where true;
   select (select count(*) from couriers where featured) + (select count(*) from merchants where featured) into n;
   return n;
 end $$;
