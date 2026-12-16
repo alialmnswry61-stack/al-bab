@@ -325,4 +325,25 @@ insert into auth.users (id, phone) values ('00000000-0000-0000-0000-0000000000d2
 select pg_temp.as_user('00000000-0000-0000-0000-0000000000d2');
 select pg_temp.check(register_merchant('محل ثاني', 'market', '', 32.0, 44.3) = 'pending', 'manual approval when auto is off');
 
+-- Sign up with phone + email; sign in with the phone number.
+reset role;
+insert into auth.users (id, email, raw_user_meta_data, encrypted_password) values
+  ('00000000-0000-0000-0000-0000000000e1', 'shop@gmail.com', '{"phone": "+9647700000020"}', crypt('secret1', gen_salt('bf')));
+select pg_temp.expect_error($$insert into auth.users (id, email, raw_user_meta_data) values
+  ('00000000-0000-0000-0000-0000000000e2', 'other@gmail.com', '{"phone": "07700000020"}')$$, 'مسجل في حساب آخر');
+select pg_temp.expect_error($$insert into auth.users (id, email) values
+  ('00000000-0000-0000-0000-0000000000e3', '9647700000020@phone.albab.app')$$, 'مسجل في حساب آخر');
+set role anon;
+select pg_temp.check(phone_registered('07700000020'), 'phone registered');
+select pg_temp.check(not phone_registered('07700000099'), 'phone free');
+select pg_temp.check(login_email('07700000020', 'wrong') is null, 'wrong password reveals nothing');
+select pg_temp.check(login_email('07700000020', 'secret1') = 'shop@gmail.com', 'login email for phone');
+select login_email('07700000020', 'x1'), login_email('07700000020', 'x2'), login_email('07700000020', 'x3'),
+       login_email('07700000020', 'x4'), login_email('07700000020', 'x5');
+select pg_temp.expect_error($$select login_email('07700000020', 'secret1')$$, 'محاولات');
+reset role;
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000e1');
+select register_merchant('محل البريد', 'market', '', 32.0, 44.3);
+select pg_temp.check((select email from merchants where id = '00000000-0000-0000-0000-0000000000e1') = 'shop@gmail.com', 'signup email saved');
+
 \echo 'ALL DATABASE TESTS PASSED'

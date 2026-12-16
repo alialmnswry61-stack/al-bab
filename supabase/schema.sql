@@ -337,6 +337,63 @@ language sql stable security definer set search_path = public, auth as $$
   select user_phone(u) from auth.users u where id = auth.uid()
 $$;
 
+-- Accounts now sign up with phone + real email + password (the email is the
+-- Supabase login; the phone is in the user metadata). Older accounts use
+-- {digits}@phone.albab.app until they add an email.
+create or replace function account_email() returns text
+language sql stable security definer set search_path = public, auth as $$
+  select lower(email) from auth.users where id = auth.uid() and email not like '%@phone.albab.app'
+$$;
+
+-- One account per phone number (checked by the app before signing up, and
+-- enforced here).
+create or replace function phone_registered(p_phone text) returns boolean
+language sql stable security definer set search_path = public, auth as $$
+  select exists (select 1 from auth.users u where user_phone(u) = normalize_phone(p_phone))
+$$;
+
+create or replace function auth_users_unique_phone() returns trigger
+language plpgsql security definer set search_path = public, auth as $$
+declare ph text := user_phone(new);
+begin
+  if ph is not null and exists (select 1 from auth.users u where u.id <> new.id and user_phone(u) = ph) then
+    raise exception 'رقم الهاتف هذا مسجل في حساب آخر';
+  end if;
+  return new;
+end $$;
+drop trigger if exists auth_users_unique_phone on auth.users;
+create trigger auth_users_unique_phone before insert on auth.users
+  for each row execute function auth_users_unique_phone();
+
+-- Sign in with a phone number: returns the account's login email, but only
+-- when the password is right (so it reveals nothing to strangers). Five wrong
+-- passwords lock the number for 15 minutes.
+create table if not exists login_attempts (
+  phone text not null,
+  at timestamptz not null default now()
+);
+create index if not exists login_attempts_idx on login_attempts (phone, at);
+alter table login_attempts enable row level security;
+
+create or replace function login_email(p_phone text, p_password text) returns text
+language plpgsql security definer set search_path = public, auth, extensions as $$
+declare ph text := normalize_phone(p_phone); u auth.users%rowtype;
+begin
+  if ph is null then perform fail('اكتب رقم هاتف عراقي صحيح'); end if;
+  delete from login_attempts where at < now() - interval '1 day';
+  if (select count(*) from login_attempts where phone = ph and at > now() - interval '15 minutes') >= 5 then
+    perform fail('محاولات خاطئة كثيرة. انتظر 15 دقيقة أو استخدم "نسيت كلمة المرور"');
+  end if;
+  select * into u from auth.users x where user_phone(x) = ph limit 1;
+  if u.id is null or u.encrypted_password is null
+     or crypt(coalesce(p_password, ''), u.encrypted_password) <> u.encrypted_password then
+    insert into login_attempts (phone) values (ph);
+    return null;
+  end if;
+  delete from login_attempts where phone = ph;
+  return u.email;
+end $$;
+
 create or replace function register_merchant(p_name text, p_category text, p_address text,
                                              p_lat double precision, p_lng double precision,
                                              p_photo_path text default null)
@@ -361,9 +418,9 @@ begin
   insert into profiles (id, role) values (uid, 'merchant') on conflict (id) do nothing;
   select case when auto_approve then 'active' else 'pending' end into st from settings where id = 1;
   insert into merchants (id, name, category, phone, address, lat, lng, photo_path, status, status_note,
-                         reviewed, approved_at)
+                         reviewed, approved_at, email)
   values (uid, left(trim(p_name), 80), p_category, account_phone(), left(coalesce(p_address, ''), 200),
-          p_lat, p_lng, p_photo_path, st, '', false, case when st = 'active' then now() end)
+          p_lat, p_lng, p_photo_path, st, '', false, case when st = 'active' then now() end, account_email())
   on conflict (id) do update set name = excluded.name, category = excluded.category,
     address = excluded.address, lat = excluded.lat, lng = excluded.lng, photo_path = excluded.photo_path,
     status = excluded.status, status_note = '', reviewed = false,
@@ -449,12 +506,12 @@ begin
                         residence_card_path, selfie_path, signature_path, pledge_text,
                         referred_by, referrer_name, referrer_phone,
                         national_id_number, residence_card_number, doc_hashes,
-                        status, status_note, reviewed, approved_at)
+                        status, status_note, reviewed, approved_at, email)
   values (uid, left(trim(p_name), 80), account_phone(), p_national_id_front_path, p_national_id_back_path,
           p_residence_card_path, p_selfie_path, p_signature_path,
           'أنا ' || left(trim(p_name), 80) || ' ' || courier_pledge(),
           ref.id, ref.name, ref.phone, nid, rid, hashes,
-          st, '', false, case when st = 'active' then now() end)
+          st, '', false, case when st = 'active' then now() end, account_email())
   on conflict (id) do update set name = excluded.name,
     national_id_front_path = excluded.national_id_front_path,
     national_id_back_path = excluded.national_id_back_path,
@@ -1150,3 +1207,6 @@ revoke execute on function daily_activity_review(date) from public, anon, authen
 revoke execute on function make_admin(text) from public, anon, authenticated;
 revoke execute on function reward_referrer(uuid) from public, anon, authenticated;
 revoke execute on function post_system_message(uuid, text) from public, anon, authenticated;
+-- Used on the login screen before signing in.
+grant execute on function login_email(text, text) to anon, authenticated;
+grant execute on function phone_registered(text) to anon, authenticated;

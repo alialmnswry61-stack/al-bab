@@ -1,14 +1,16 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../api.dart';
 import '../format.dart';
 import 'email_screens.dart';
 import 'logo.dart';
 
-/// Phone number + password. New users create an account on the same screen.
-/// To work without an SMS provider, the account is stored in Supabase as an
-/// email account named {phone digits}@phone.albab.app (no email is ever sent).
-/// SMS codes can be added later with an SMS provider in Supabase.
+/// Sign in with phone number or email + password. New accounts give phone,
+/// email and password; the email is the Supabase login (confirmed with a
+/// code when "Confirm email" is on) and the phone goes in the metadata.
+/// Older accounts are email accounts named {phone digits}@phone.albab.app.
 String phoneAccountEmail(String e164Phone) =>
     '${e164Phone.replaceAll('+', '')}@phone.albab.app';
 
@@ -22,87 +24,176 @@ class PhoneLoginScreen extends StatefulWidget {
 }
 
 class _PhoneLoginScreenState extends State<PhoneLoginScreen> {
-  final _phone = TextEditingController();
+  final _login = TextEditingController(); // phone or email (sign in)
+  final _phone = TextEditingController(); // new account
+  final _email = TextEditingController(); // new account
   final _password = TextEditingController();
+  final _code = TextEditingController();
   bool _newAccount = false;
-
-  /// Sign in with the email added to the account instead of the phone.
-  bool _useEmail = false;
   bool _busy = false;
   String? _error;
 
-  Future<void> _submit() async {
-    if (_useEmail && !_newAccount) return _submitEmail();
-    final phone = normalizeIraqiPhone(_phone.text);
-    if (phone == null) {
-      return setState(
-        () => _error = 'اكتب رقم هاتف عراقي صحيح، مثل 07701234567',
-      );
-    }
-    if (_password.text.length < 6) {
-      return setState(() => _error = 'كلمة المرور 6 أحرف على الأقل');
-    }
+  /// Email waiting for its sign-up code (when "Confirm email" is on).
+  String? _pendingEmail;
+
+  static final _emailPattern = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$');
+  GoTrueClient get _auth => Supabase.instance.client.auth;
+
+  Future<void> _run(Future<void> Function() action) async {
     setState(() {
       _busy = true;
       _error = null;
     });
-    final auth = Supabase.instance.client.auth;
     try {
-      if (_newAccount) {
-        await auth.signUp(
-          email: phoneAccountEmail(phone),
-          password: _password.text,
-          data: {'phone': phone},
-        );
-      } else {
-        await auth.signInWithPassword(
-          email: phoneAccountEmail(phone),
-          password: _password.text,
-        );
-      }
-    } on AuthException catch (e) {
-      setState(
-        () => _error = switch (e.code) {
-          'invalid_credentials' =>
-            'الرقم أو كلمة المرور غير صحيحة. إذا أضفت بريداً إلكترونياً '
-                'لحسابك، اختر "الدخول بالبريد الإلكتروني"',
-          'user_already_exists' ||
-          'email_exists' => 'هذا الرقم مسجل، اختر "لدي حساب"',
-          'email_not_confirmed' => 'أوقف "Confirm email" في إعدادات Supabase',
-          _ => e.message,
-        },
-      );
-    } catch (_) {
-      setState(() => _error = 'تعذر الاتصال، تأكد من الإنترنت');
+      await action();
+    } on AlBabException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } catch (e) {
+      if (mounted) setState(() => _error = authErrorMessage(e));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
-  Future<void> _submitEmail() async {
-    final email = _phone.text.trim().toLowerCase();
-    if (!email.contains('@')) {
-      return setState(() => _error = 'اكتب بريدك الإلكتروني');
-    }
-    setState(() {
-      _busy = true;
-      _error = null;
+  void _fail(String message) => setState(() => _error = message);
+
+  Future<void> _signIn() async {
+    final input = _login.text.trim();
+    if (_password.text.isEmpty) return _fail('اكتب كلمة المرور');
+    await _run(() async {
+      String? email;
+      if (input.contains('@')) {
+        email = input.toLowerCase();
+      } else {
+        final phone = normalizeIraqiPhone(input);
+        if (phone == null) {
+          return _fail('اكتب رقم هاتف عراقي صحيح أو بريدك الإلكتروني');
+        }
+        email = await AlBabApi.instance.rpc<String>('login_email', {
+          'p_phone': phone,
+          'p_password': _password.text,
+        });
+        if (email == null) return _fail('الرقم أو كلمة المرور غير صحيحة');
+      }
+      await _auth.signInWithPassword(email: email, password: _password.text);
     });
-    try {
-      await Supabase.instance.client.auth.signInWithPassword(
+  }
+
+  Future<void> _signUp() async {
+    final phone = normalizeIraqiPhone(_phone.text);
+    final email = _email.text.trim().toLowerCase();
+    if (phone == null) {
+      return _fail('اكتب رقم هاتف عراقي صحيح، مثل 07701234567');
+    }
+    if (!_emailPattern.hasMatch(email)) {
+      return _fail('اكتب بريداً إلكترونياً صحيحاً، مثل name@gmail.com');
+    }
+    if (_password.text.length < 6) {
+      return _fail('كلمة المرور 6 أحرف على الأقل');
+    }
+    await _run(() async {
+      final taken = await AlBabApi.instance.rpc<bool>('phone_registered', {
+        'p_phone': phone,
+      });
+      if (taken == true) {
+        return _fail('رقم الهاتف هذا مسجل. اختر "لدي حساب"');
+      }
+      final res = await _auth.signUp(
         email: email,
         password: _password.text,
+        data: {'phone': phone},
       );
-    } catch (e) {
-      setState(() => _error = authErrorMessage(e));
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
+      // Supabase hides an already used email when confirmation is on.
+      if (res.user != null && (res.user!.identities ?? const []).isEmpty) {
+        return _fail('هذا البريد مسجل في حساب آخر');
+      }
+      if (res.session == null) setState(() => _pendingEmail = email);
+    });
   }
+
+  Future<void> _confirmCode() async {
+    if (_code.text.trim().length < 6) {
+      return _fail('اكتب الرمز الذي وصلك في البريد');
+    }
+    await _run(
+      () => _auth.verifyOTP(
+        type: OtpType.signup,
+        email: _pendingEmail!,
+        token: _code.text.trim(),
+      ),
+    );
+  }
+
+  Future<void> _resendCode() => _run(() async {
+    await _auth.resend(type: OtpType.signup, email: _pendingEmail!);
+    if (mounted) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('أرسلنا رمزاً جديداً')));
+    }
+  });
+
+  Widget _field(
+    TextEditingController c,
+    String label, {
+    String? hint,
+    IconData? icon,
+    TextInputType? type,
+    bool obscure = false,
+    VoidCallback? onDone,
+  }) => Padding(
+    padding: const EdgeInsets.only(bottom: 12),
+    child: TextField(
+      controller: c,
+      keyboardType: type,
+      obscureText: obscure,
+      textDirection: TextDirection.ltr,
+      decoration: InputDecoration(
+        labelText: label,
+        hintText: hint,
+        prefixIcon: icon == null ? null : Icon(icon),
+      ),
+      onSubmitted: onDone == null ? null : (_) => onDone(),
+    ),
+  );
+
+  List<Widget> _codeStep() => [
+    Text(
+      'أرسلنا رمز تأكيد إلى $_pendingEmail. افتح Gmail (وتفقد مجلد Spam) '
+      'واكتب الرمز هنا.',
+      textAlign: TextAlign.center,
+    ),
+    const SizedBox(height: 12),
+    TextField(
+      controller: _code,
+      autofocus: true,
+      keyboardType: TextInputType.number,
+      maxLength: 10,
+      textDirection: TextDirection.ltr,
+      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+      decoration: const InputDecoration(
+        labelText: 'رمز التأكيد',
+        prefixIcon: Icon(Icons.pin),
+      ),
+      onSubmitted: (_) => _confirmCode(),
+    ),
+    const SizedBox(height: 8),
+    FilledButton(
+      onPressed: _busy ? null : _confirmCode,
+      child: const Text('تأكيد وإنشاء الحساب'),
+    ),
+    TextButton(
+      onPressed: _busy ? null : _resendCode,
+      child: const Text('إعادة إرسال الرمز'),
+    ),
+    TextButton(
+      onPressed: () => setState(() => _pendingEmail = null),
+      child: const Text('رجوع'),
+    ),
+  ];
 
   @override
   Widget build(BuildContext context) {
-    final byEmail = _useEmail && !_newAccount;
     return Scaffold(
       body: SafeArea(
         child: Center(
@@ -122,66 +213,79 @@ class _PhoneLoginScreenState extends State<PhoneLoginScreen> {
                 if (widget.subtitle != null)
                   Text(widget.subtitle!, textAlign: TextAlign.center),
                 const SizedBox(height: 24),
-                SegmentedButton<bool>(
-                  segments: const [
-                    ButtonSegment(value: false, label: Text('لدي حساب')),
-                    ButtonSegment(value: true, label: Text('حساب جديد')),
-                  ],
-                  selected: {_newAccount},
-                  onSelectionChanged: (s) =>
-                      setState(() => _newAccount = s.first),
-                ),
-                const SizedBox(height: 16),
-                TextField(
-                  key: ValueKey(byEmail),
-                  controller: _phone,
-                  keyboardType: byEmail
-                      ? TextInputType.emailAddress
-                      : TextInputType.phone,
-                  textDirection: TextDirection.ltr,
-                  decoration: InputDecoration(
-                    labelText: byEmail ? 'البريد الإلكتروني' : 'رقم الهاتف',
-                    hintText: byEmail ? 'name@gmail.com' : '07xx xxx xxxx',
-                  ),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: _password,
-                  obscureText: true,
-                  textDirection: TextDirection.ltr,
-                  decoration: const InputDecoration(labelText: 'كلمة المرور'),
-                  onSubmitted: (_) => _submit(),
-                ),
-                const SizedBox(height: 16),
-                FilledButton(
-                  onPressed: _busy ? null : _submit,
-                  child: Text(_newAccount ? 'إنشاء الحساب' : 'دخول'),
-                ),
-                if (!_newAccount) ...[
-                  TextButton.icon(
-                    onPressed: () => setState(() {
-                      _useEmail = !_useEmail;
-                      _phone.clear();
+                if (_pendingEmail != null)
+                  ..._codeStep()
+                else ...[
+                  SegmentedButton<bool>(
+                    segments: const [
+                      ButtonSegment(value: false, label: Text('لدي حساب')),
+                      ButtonSegment(value: true, label: Text('حساب جديد')),
+                    ],
+                    selected: {_newAccount},
+                    onSelectionChanged: (s) => setState(() {
+                      _newAccount = s.first;
                       _error = null;
                     }),
-                    icon: Icon(byEmail ? Icons.phone : Icons.email),
-                    label: Text(
-                      byEmail
-                          ? 'الدخول برقم الهاتف'
-                          : 'الدخول بالبريد الإلكتروني',
-                    ),
                   ),
-                  TextButton(
-                    onPressed: () => Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) => ForgotPasswordScreen(
-                          email: byEmail ? _phone.text.trim() : null,
+                  const SizedBox(height: 16),
+                  if (_newAccount) ...[
+                    _field(
+                      _phone,
+                      'رقم الهاتف',
+                      hint: '07xx xxx xxxx',
+                      icon: Icons.phone,
+                      type: TextInputType.phone,
+                    ),
+                    _field(
+                      _email,
+                      'البريد الإلكتروني',
+                      hint: 'name@gmail.com',
+                      icon: Icons.email,
+                      type: TextInputType.emailAddress,
+                    ),
+                    _field(
+                      _password,
+                      'إنشاء كلمة المرور',
+                      icon: Icons.lock,
+                      obscure: true,
+                      onDone: _signUp,
+                    ),
+                  ] else ...[
+                    _field(
+                      _login,
+                      'رقم الهاتف أو البريد الإلكتروني',
+                      icon: Icons.person,
+                      type: TextInputType.emailAddress,
+                    ),
+                    _field(
+                      _password,
+                      'كلمة المرور',
+                      icon: Icons.lock,
+                      obscure: true,
+                      onDone: _signIn,
+                    ),
+                  ],
+                  FilledButton(
+                    onPressed: _busy ? null : (_newAccount ? _signUp : _signIn),
+                    style: FilledButton.styleFrom(
+                      minimumSize: const Size(0, 50),
+                    ),
+                    child: Text(_newAccount ? 'إنشاء الحساب' : 'دخول'),
+                  ),
+                  if (!_newAccount)
+                    TextButton(
+                      onPressed: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => ForgotPasswordScreen(
+                            email: _login.text.contains('@')
+                                ? _login.text.trim()
+                                : null,
+                          ),
                         ),
                       ),
+                      child: const Text('نسيت كلمة المرور؟'),
                     ),
-                    child: const Text('نسيت كلمة المرور؟'),
-                  ),
                 ],
                 if (_error != null)
                   Padding(

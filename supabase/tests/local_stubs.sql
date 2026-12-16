@@ -6,7 +6,8 @@ do $$ begin
   if not exists (select from pg_roles where rolname = 'authenticated') then create role authenticated; end if;
 end $$;
 create schema if not exists auth;
-create table if not exists auth.users (id uuid primary key, phone text, email text, raw_user_meta_data jsonb);
+create table if not exists auth.users (id uuid primary key, phone text, email text, raw_user_meta_data jsonb,
+                                      encrypted_password text);
 create or replace function auth.uid() returns uuid language sql stable as $$
   select nullif(current_setting('test.uid', true), '')::uuid
 $$;
