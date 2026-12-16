@@ -44,7 +44,7 @@ create extension if not exists pg_cron;
 
 -- Every 5 seconds: expire offers and move searching orders to the next round.
 select cron.unschedule(jobid) from cron.job where jobname = 'albab-dispatch';
-select cron.schedule('albab-dispatch', '5 seconds', 'select public.dispatch_tick()');
+select cron.schedule('albab-dispatch', '2 seconds', 'select public.dispatch_tick()');
 
 -- 00:10 Baghdad time (21:10 UTC): working-hours warnings and fines.
 select cron.unschedule(jobid) from cron.job where jobname = 'albab-daily-review';

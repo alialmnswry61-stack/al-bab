@@ -82,6 +82,10 @@ select pg_temp.as_user(:C1); select courier_heartbeat(true, 33.316, 44.367);
 select pg_temp.as_user(:C2); select courier_heartbeat(true, 33.320, 44.370);
 select pg_temp.as_user(:C3); select courier_heartbeat(true, 33.6, 44.9);
 
+-- ---- Honeycomb geometry ----
+select pg_temp.check(hex_ring(0.2, 0.1) = 0 and hex_ring(1.6, 0) = 1 and hex_ring(0, 3.2) = 2, 'hex rings');
+select pg_temp.check(in_dispatch_hex(3.9, 0, 4) and not in_dispatch_hex(0, 3.5, 4) and not in_dispatch_hex(3, 2, 4), 'hexagon 4 km');
+
 -- ---- Order 1: delivered ----
 select pg_temp.as_user(:M);
 select create_order('00000000-0000-0000-0000-0000000000f1', '07711111111', 15000, '', '2 برگر') as o1 \gset
@@ -112,15 +116,21 @@ select pg_temp.check((select status from orders where id = :'o2') = 'returned', 
 select pg_temp.as_user(:M);
 select create_order('00000000-0000-0000-0000-0000000000f1', '07733333333', 5000) as o3 \gset
 select pg_temp.check((select count(*) from offers where order_id = :'o3' and status = 'pending') = 2, 'round 0 offers');
--- Simulate 10 seconds passing, four times.
+-- The offers run out; the outer honeycomb rings are empty, so the search
+-- goes back to the centre and waits for new couriers.
 do $$ begin
-  for i in 1..4 loop
-    update offers set expires_at = now() - interval '5 seconds' where status = 'pending';
-    update orders set round_expires_at = now() - interval '1 second' where status = 'searching';
-    perform dispatch_tick();
-  end loop;
+  update offers set expires_at = now() - interval '5 seconds' where status = 'pending';
+  update orders set round_expires_at = now() - interval '1 second' where status = 'searching';
+  perform dispatch_tick();
 end $$;
-select pg_temp.check((select status from orders where id = :'o3') = 'no_courier', 'no_courier after all rounds');
+select pg_temp.check((select status = 'searching' and dispatch_round = -1 from orders where id = :'o3'), 'rings tried, still searching');
+-- The search time (90 s) runs out.
+do $$ begin
+  update orders set search_started_at = now() - interval '100 seconds', round_expires_at = now() - interval '1 second'
+  where status = 'searching';
+  perform dispatch_tick();
+end $$;
+select pg_temp.check((select status from orders where id = :'o3') = 'no_courier', 'no_courier after the search time');
 select pg_temp.check((select count(*) from offers where order_id = :'o3' and status <> 'expired') = 0, 'all offers expired');
 select pg_temp.check((select array_length(offered_to, 1) from orders where id = :'o3') = 2, 'far courier never offered');
 select pg_temp.as_user(:C1); select pg_temp.expect_error(format('select accept_offer(%L)', :'o3'), 'مندوب آخر|انتهى');

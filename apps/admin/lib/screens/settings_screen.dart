@@ -63,6 +63,10 @@ class _SettingsFormState extends State<_SettingsForm> {
       'مبلغ المكافأة في المحفظة (دينار)',
       _c(widget.settings.referralRewardAmount),
     ),
+    'dispatch_search_sec': (
+      'مدة البحث عن مندوب قبل "لا يوجد مندوب" (ثانية)',
+      _c(widget.settings.dispatchSearchSec),
+    ),
     'badge_courier_orders': (
       'شارة المندوب المميز: عدد الطلبات المسلّمة خلال 30 يوماً',
       _c(widget.settings.badgeCourierOrders),
@@ -76,6 +80,7 @@ class _SettingsFormState extends State<_SettingsForm> {
     text: widget.settings.zainCashNumber,
   );
   late final _qi = TextEditingController(text: widget.settings.qiCardNumber);
+  late final _hexKm = _c(widget.settings.dispatchHexKm);
   late bool _autoApprove = widget.settings.autoApprove;
   late bool _requireEmail = widget.settings.requireEmail;
   late final _bands = [
@@ -91,6 +96,7 @@ class _SettingsFormState extends State<_SettingsForm> {
         e.key: int.tryParse(e.value.$2.text.trim()) ?? -1,
       'zain_cash_number': _zain.text.trim(),
       'qi_card_number': _qi.text.trim(),
+      'dispatch_hex_km': double.tryParse(_hexKm.text.trim()) ?? -1,
       'auto_approve': _autoApprove,
       'require_email': _requireEmail,
       'fee_bands': [
@@ -148,6 +154,16 @@ class _SettingsFormState extends State<_SettingsForm> {
                 decoration: InputDecoration(labelText: e.$1),
               ),
             ),
+          TextField(
+            controller: _hexKm,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: const InputDecoration(
+              labelText: 'مساحة البحث عن مندوب: سداسي حول المحل (كم)',
+              helperText:
+                  'يُعرض الطلب أولاً على أقرب المناديب ثم حلقة بعد حلقة حتى حافة السداسي',
+            ),
+          ),
+          const SizedBox(height: 12),
           TextField(
             controller: _zain,
             keyboardType: TextInputType.phone,

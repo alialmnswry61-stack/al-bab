@@ -347,6 +347,8 @@ class AppSettings {
       badgeCourierOrders = (r?['badge_courier_orders'] as num?)?.toInt() ?? 40,
       badgeMerchantOrders =
           (r?['badge_merchant_orders'] as num?)?.toInt() ?? 40,
+      dispatchHexKm = (r?['dispatch_hex_km'] as num?)?.toDouble() ?? 4,
+      dispatchSearchSec = (r?['dispatch_search_sec'] as num?)?.toInt() ?? 90,
       zainCashNumber = r?['zain_cash_number'] ?? '07808799567',
       qiCardNumber = r?['qi_card_number'] ?? '07808799567',
       autoApprove = r?['auto_approve'] != false,
@@ -377,7 +379,11 @@ class AppSettings {
       referralPointsThreshold,
       referralRewardAmount,
       badgeCourierOrders,
-      badgeMerchantOrders;
+      badgeMerchantOrders,
+      dispatchSearchSec;
+
+  /// Size of the honeycomb search hexagon around the shop (km).
+  final double dispatchHexKm;
 
   /// New couriers and shops are activated right after the automatic checks.
   final bool autoApprove;

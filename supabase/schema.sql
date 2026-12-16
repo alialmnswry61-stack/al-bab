@@ -40,6 +40,10 @@ alter table settings add column if not exists require_email boolean not null def
 -- courier / a shop to get it (no fine in that time for couriers).
 alter table settings add column if not exists badge_courier_orders int not null default 40;
 alter table settings add column if not exists badge_merchant_orders int not null default 40;
+-- Honeycomb dispatch: couriers inside a hexagon of this size (km, centre to
+-- corner) around the shop; the search stops after dispatch_search_sec.
+alter table settings add column if not exists dispatch_hex_km numeric not null default 4;
+alter table settings add column if not exists dispatch_search_sec int not null default 90;
 insert into settings (id) values (1) on conflict do nothing;
 
 -- ---------- Accounts ----------
@@ -177,6 +181,7 @@ create table if not exists orders (
 );
 create index if not exists orders_merchant_idx on orders (merchant_id, created_at desc);
 create index if not exists orders_courier_idx on orders (courier_id, created_at desc);
+alter table orders add column if not exists search_started_at timestamptz not null default now();
 create index if not exists orders_searching_idx on orders (round_expires_at) where status = 'searching';
 
 create table if not exists offers (
@@ -568,17 +573,51 @@ language sql stable security definer set search_path = public as $$
 $$;
 
 -- =====================================================================
--- Dispatch: offer the order to nearby free couriers, round by round.
--- A timer (platform.sql) calls dispatch_tick() every 5 seconds, which moves
--- to the next, wider round once the current offers have expired.
+-- Dispatch, honeycomb style: the area around the shop is a hexagon
+-- (settings.dispatch_hex_km, centre to corner) tiled with small hexagon
+-- cells (0.9 km). The order is offered first to free couriers in the shop's
+-- own cell, then ring by ring outwards, so the nearest courier who accepts
+-- gets it. Empty rings are skipped at once; when every ring has been tried
+-- the search starts again from the centre for couriers who came online,
+-- until dispatch_search_sec runs out. A timer (platform.sql) calls
+-- dispatch_tick() every 2 seconds.
 -- =====================================================================
+create or replace function hex_offset_km(lat0 double precision, lng0 double precision,
+                                         lat double precision, lng double precision,
+                                         out x double precision, out y double precision)
+language sql immutable as $$
+  select (lng - lng0) * 111.32 * cos(radians(lat0)), (lat - lat0) * 110.57
+$$;
+
+-- Inside the flat-topped hexagon of circumradius r_km around the shop.
+create or replace function in_dispatch_hex(x double precision, y double precision, r_km numeric)
+returns boolean language sql immutable as $$
+  select abs(y) <= r_km * sqrt(3) / 2 and sqrt(3) * abs(x) + abs(y) <= sqrt(3) * r_km
+$$;
+
+-- Ring of the honeycomb cell (size cell_km) holding the point: 0 = the
+-- shop's own cell, 1 = the six around it, and so on (axial hex distance).
+create or replace function hex_ring(x double precision, y double precision, cell_km double precision default 0.9)
+returns int language plpgsql immutable as $$
+declare q double precision := (2.0 / 3 * x) / cell_km;
+        r double precision := (-x / 3 + sqrt(3) / 3 * y) / cell_km;
+        cx double precision := q; cz double precision := r; cy double precision := -q - r;
+        rx double precision := round(cx); ry double precision := round(cy); rz double precision := round(cz);
+begin
+  if abs(rx - cx) > abs(ry - cy) and abs(rx - cx) > abs(rz - cz) then rx := -ry - rz;
+  elsif abs(ry - cy) > abs(rz - cz) then ry := -rx - rz;
+  else rz := -rx - ry;
+  end if;
+  return greatest(abs(rx), abs(ry), abs(rz))::int;
+end $$;
+
 create or replace function run_dispatch_round(p_order uuid) returns void
 language plpgsql security definer set search_path = public as $$
 declare
   s settings%rowtype;
   o orders%rowtype;
   r int;
-  radius numeric;
+  max_ring int;
   offered uuid[];
 begin
   select * into s from settings where id = 1;
@@ -587,38 +626,50 @@ begin
 
   update offers set status = 'expired' where order_id = p_order and status = 'pending';
 
-  r := o.dispatch_round + 1;
-  if r >= coalesce(array_length(s.dispatch_radii_km, 1), 0) then
+  if now() > o.search_started_at + make_interval(secs => s.dispatch_search_sec) then
     update orders set status = 'no_courier', round_expires_at = null, updated_at = now() where id = p_order;
     return;
   end if;
-  radius := s.dispatch_radii_km[r + 1];
 
-  with chosen as (
-    select c.id, distance_km(c.lat, c.lng, o.merchant_lat, o.merchant_lng) as km
-    from couriers c
-    where c.status = 'active' and c.online and c.active_order_id is null
-      and c.balance >= s.commission_per_order
-      and c.last_seen_at > now() - interval '3 minutes'
-      and c.lat is not null
-      and not (c.id = any (o.offered_to))
-  ), ins as (
-    insert into offers (order_id, courier_id, expires_at, distance_to_merchant_km, merchant_name,
-                        merchant_lat, merchant_lng, zone_name, items_price, delivery_fee)
-    select o.id, chosen.id, now() + make_interval(secs => s.offer_timeout_sec),
-           round(chosen.km::numeric, 1), o.merchant_name, o.merchant_lat, o.merchant_lng,
-           o.zone_name, o.items_price, o.delivery_fee
-    from chosen where chosen.km <= radius
-    on conflict (order_id, courier_id) do nothing
-    returning courier_id
-  )
-  select coalesce(array_agg(courier_id), '{}') into offered from ins;
+  -- Rings needed to cover the hexagon's corners.
+  max_ring := ceil(s.dispatch_hex_km / 0.9 / 1.5)::int + 1;
+  r := o.dispatch_round + 1;
+  while r <= max_ring loop
+    with chosen as (
+      select c.id, distance_km(c.lat, c.lng, o.merchant_lat, o.merchant_lng) as km
+      from couriers c, hex_offset_km(o.merchant_lat, o.merchant_lng, c.lat, c.lng) h
+      where c.status = 'active' and c.online and c.active_order_id is null
+        and c.balance >= s.commission_per_order
+        and c.last_seen_at > now() - interval '3 minutes'
+        and c.lat is not null
+        and not (c.id = any (o.offered_to))
+        and in_dispatch_hex(h.x, h.y, s.dispatch_hex_km)
+        and hex_ring(h.x, h.y) = r
+    ), ins as (
+      insert into offers (order_id, courier_id, expires_at, distance_to_merchant_km, merchant_name,
+                          merchant_lat, merchant_lng, zone_name, items_price, delivery_fee)
+      select o.id, chosen.id, now() + make_interval(secs => s.offer_timeout_sec),
+             round(chosen.km::numeric, 1), o.merchant_name, o.merchant_lat, o.merchant_lng,
+             o.zone_name, o.items_price, o.delivery_fee
+      from chosen
+      on conflict (order_id, courier_id) do nothing
+      returning courier_id
+    )
+    select coalesce(array_agg(courier_id), '{}') into offered from ins;
+    if cardinality(offered) > 0 then
+      -- +1s so a courier pressing "accept" at the last moment is not cut off.
+      update orders set dispatch_round = r,
+        round_expires_at = now() + make_interval(secs => s.offer_timeout_sec + 1),
+        offered_to = o.offered_to || offered, updated_at = now()
+      where id = p_order;
+      return;
+    end if;
+    r := r + 1;
+  end loop;
 
-  -- +1s so a courier pressing "accept" at the last moment is not cut off.
-  -- With nobody offered we still wait, since a courier may come online.
-  update orders set dispatch_round = r,
-    round_expires_at = now() + make_interval(secs => s.offer_timeout_sec + 1),
-    offered_to = o.offered_to || offered, updated_at = now()
+  -- Nobody free in the hexagon right now: look again from the centre in a
+  -- few seconds, for couriers who come online or finish an order.
+  update orders set dispatch_round = -1, round_expires_at = now() + interval '3 seconds', updated_at = now()
   where id = p_order;
 end $$;
 
@@ -681,7 +732,7 @@ create or replace function retry_dispatch(p_order uuid) returns void
 language plpgsql security definer set search_path = public as $$
 declare uid uuid := require_role('merchant');
 begin
-  update orders set status = 'searching', dispatch_attempt = dispatch_attempt + 1, dispatch_round = -1,
+  update orders set status = 'searching', dispatch_attempt = dispatch_attempt + 1, dispatch_round = -1, search_started_at = now(),
     offered_to = '{}', updated_at = now()
   where id = p_order and merchant_id = uid and status = 'no_courier';
   if not found then perform fail('لا يمكن إعادة الطلب الآن'); end if;
@@ -1109,6 +1160,8 @@ begin
     fee_bands = coalesce(p->'fee_bands', fee_bands),
     referral_points_per_invite = coalesce((p->>'referral_points_per_invite')::int, referral_points_per_invite),
     referral_points_threshold = coalesce((p->>'referral_points_threshold')::int, referral_points_threshold),
+    dispatch_hex_km = coalesce((p->>'dispatch_hex_km')::numeric, dispatch_hex_km),
+    dispatch_search_sec = coalesce((p->>'dispatch_search_sec')::int, dispatch_search_sec),
     referral_reward_amount = coalesce((p->>'referral_reward_amount')::int, referral_reward_amount),
     zain_cash_number = coalesce(nullif(trim(p->>'zain_cash_number'), ''), zain_cash_number),
     qi_card_number = coalesce(nullif(trim(p->>'qi_card_number'), ''), qi_card_number),
@@ -1120,7 +1173,8 @@ begin
   if exists (select 1 from settings where commission_per_order < 0 or min_top_up < 0 or offer_timeout_sec < 3
              or min_daily_online_hours < 0 or warnings_before_fine < 1 or fine_amount < 0
              or referral_points_per_invite < 0 or referral_points_threshold < 1 or referral_reward_amount < 0
-             or badge_courier_orders < 1 or badge_merchant_orders < 1) then
+             or badge_courier_orders < 1 or badge_merchant_orders < 1
+             or dispatch_hex_km < 1 or dispatch_hex_km > 30 or dispatch_search_sec < 15) then
     perform fail('قيمة غير صحيحة في الإعدادات');
   end if;
   perform refresh_badges();
