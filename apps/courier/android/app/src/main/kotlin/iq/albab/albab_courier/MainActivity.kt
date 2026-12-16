@@ -74,26 +74,7 @@ class MainActivity : FlutterActivity() {
                         }
                         "engineSound" -> {
                             // Motorbike sound of the opening animation (res/raw/engine.ogg).
-                            // The player is kept in a field: a player nobody holds
-                            // can be garbage collected and fall silent.
-                            try {
-                                engine?.release()
-                                engine = MediaPlayer.create(
-                                    this,
-                                    R.raw.engine,
-                                    AudioAttributes.Builder()
-                                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                                        .build(),
-                                    0,
-                                )?.apply {
-                                    setOnCompletionListener {
-                                        it.release()
-                                        if (engine === it) engine = null
-                                    }
-                                    start()
-                                }
-                            } catch (_: Exception) {}
+                            playEngine()
                             result.success(null)
                         }
                         "nv21ToJpeg" -> {
@@ -163,7 +144,7 @@ class MainActivity : FlutterActivity() {
                         }
                         else -> result.notImplemented()
                     }
-                } catch (e: Exception) {
+                } catch (e: Throwable) {
                     result.error("device", e.message, null)
                 }
             }
@@ -228,7 +209,42 @@ class MainActivity : FlutterActivity() {
         return false
     }
 
+    /// Plays res/raw/engine.ogg on the media volume. The player is kept in a
+    /// field (a player nobody holds can be garbage collected and fall
+    /// silent), and any failure only means no sound, never a crash.
+    private fun playEngine() {
+        try {
+            engine?.release()
+            val afd = resources.openRawResourceFd(R.raw.engine) ?: return
+            val player = MediaPlayer()
+            player.setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+            )
+            player.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
+            afd.close()
+            player.setOnPreparedListener { it.start() }
+            player.setOnCompletionListener {
+                it.release()
+                if (engine === it) engine = null
+            }
+            player.setOnErrorListener { mp, _, _ ->
+                mp.release()
+                if (engine === mp) engine = null
+                true
+            }
+            engine = player
+            player.prepareAsync()
+        } catch (_: Throwable) {
+            engine = null
+        }
+    }
+
     override fun onDestroy() {
+        engine?.release()
+        engine = null
         tones?.release()
         tones = null
         super.onDestroy()

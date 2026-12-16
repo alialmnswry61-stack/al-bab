@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:al_bab_core/al_bab_core.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// Opening animation of the shops app, in the QWK identity: the shop icon
@@ -28,6 +29,10 @@ class _MerchantSplashState extends State<MerchantSplash>
   @override
   void initState() {
     super.initState();
+    // Welcome tone (res/raw/welcome.ogg via MainActivity); silent on failure.
+    const MethodChannel(
+      'qwk/sound',
+    ).invokeMethod<void>('welcome').catchError((_) {});
     _c.forward().whenComplete(widget.onDone);
   }
 
