@@ -36,6 +36,10 @@ alter table settings add column if not exists auto_approve boolean not null defa
 -- Every account must add and verify an email before using the app (turn on
 -- after Gmail SMTP is set up in Supabase).
 alter table settings add column if not exists require_email boolean not null default false;
+-- "Featured" badge: delivered orders in the last 30 days needed for a
+-- courier / a shop to get it (no fine in that time for couriers).
+alter table settings add column if not exists badge_courier_orders int not null default 40;
+alter table settings add column if not exists badge_merchant_orders int not null default 40;
 insert into settings (id) values (1) on conflict do nothing;
 
 -- ---------- Accounts ----------
@@ -254,6 +258,13 @@ create index if not exists courier_locations_idx on courier_locations (courier_i
 alter table couriers add column if not exists location_at timestamptz;
 -- Profile photo the courier can change; the signup selfie stays as the ID check.
 alter table couriers add column if not exists photo_path text;
+-- A new live photo the courier sent; it replaces photo_path once the admin
+-- approves it.
+alter table couriers add column if not exists pending_photo_path text;
+alter table couriers add column if not exists pending_photo_at timestamptz;
+-- Featured badge (refresh_badges, nightly and on settings change).
+alter table couriers add column if not exists featured boolean not null default false;
+alter table merchants add column if not exists featured boolean not null default false;
 
 create table if not exists activity_days (
   courier_id uuid not null references couriers (id) on delete cascade,
@@ -812,6 +823,52 @@ end $$;
 -- Nightly (00:10 Baghdad): a courier online less than the minimum yesterday
 -- gets a warning; warnings reset each Saturday. From the configured number
 -- of warnings in a week, each warning also deducts a fine from the wallet.
+-- Featured badge for the most active accounts over the last 30 days:
+-- couriers with enough delivered orders and no fine, shops with enough
+-- delivered orders. Returns how many accounts have the badge.
+create or replace function refresh_badges() returns int
+language plpgsql security definer set search_path = public as $$
+declare s settings%rowtype; n int;
+begin
+  select * into s from settings where id = 1;
+  update couriers c set featured = c.status = 'active'
+    and (select count(*) from orders o where o.courier_id = c.id and o.status = 'delivered'
+         and o.delivered_at > now() - interval '30 days') >= s.badge_courier_orders
+    and not exists (select 1 from wallet_transactions w where w.courier_id = c.id and w.type = 'fine'
+                    and w.created_at > now() - interval '30 days');
+  update merchants m set featured = m.status = 'active'
+    and (select count(*) from orders o where o.merchant_id = m.id and o.status = 'delivered'
+         and o.delivered_at > now() - interval '30 days') >= s.badge_merchant_orders;
+  select (select count(*) from couriers where featured) + (select count(*) from merchants where featured) into n;
+  return n;
+end $$;
+
+-- The courier sends a new live photo; the admin approves or refuses it.
+create or replace function request_photo_change(p_path text) returns void
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := require_role('courier');
+begin
+  if not storage_path_ok(p_path) then perform fail('الصورة غير صحيحة'); end if;
+  update couriers set pending_photo_path = p_path, pending_photo_at = now() where id = uid;
+end $$;
+
+create or replace function review_photo_change(p_courier uuid, p_approve boolean) returns void
+language plpgsql security definer set search_path = public as $$
+declare c couriers%rowtype;
+begin
+  perform require_role('admin');
+  select * into c from couriers where id = p_courier for update;
+  if c.pending_photo_path is null then perform fail('لا توجد صورة جديدة'); end if;
+  if p_approve then
+    update couriers set photo_path = c.pending_photo_path, pending_photo_path = null, pending_photo_at = null
+    where id = p_courier;
+    perform post_system_message(p_courier, 'تمت الموافقة على صورتك الجديدة.');
+  else
+    update couriers set pending_photo_path = null, pending_photo_at = null where id = p_courier;
+    perform post_system_message(p_courier, 'لم توافق الإدارة على الصورة الجديدة. التقط صورة أوضح لوجهك وأرسلها مرة أخرى.');
+  end if;
+end $$;
+
 create or replace function daily_activity_review(p_day date default null) returns int
 language plpgsql security definer set search_path = public as $$
 declare s settings%rowtype; d date := coalesce(p_day, baghdad_day(now()) - 1); wk date := week_start(d);
@@ -841,6 +898,7 @@ begin
   end loop;
   -- Route trails are kept for 7 days.
   delete from courier_locations where at < now() - interval '7 days';
+  perform refresh_badges();
   return n;
 end $$;
 
@@ -979,7 +1037,7 @@ begin
       perform fail('المندوب يوصل طلباً الآن');
     end if;
     update couriers set name = 'حساب محذوف', phone = '', national_id_front_path = '', national_id_back_path = '',
-      residence_card_path = '', residence_card_back_path = null, selfie_path = '', signature_path = '', pledge_text = '', photo_path = null,
+      residence_card_path = '', residence_card_back_path = null, pending_photo_path = null, selfie_path = '', signature_path = '', pledge_text = '', photo_path = null,
       national_id_number = null, residence_card_number = null, doc_hashes = '{}', doc_check = '{}', email = null,
       lat = null, lng = null, online = false, status = 'rejected', status_note = 'حُذف الحساب',
       referrer_name = null, referrer_phone = null
@@ -1055,13 +1113,17 @@ begin
     zain_cash_number = coalesce(nullif(trim(p->>'zain_cash_number'), ''), zain_cash_number),
     qi_card_number = coalesce(nullif(trim(p->>'qi_card_number'), ''), qi_card_number),
     auto_approve = coalesce((p->>'auto_approve')::boolean, auto_approve),
-    require_email = coalesce((p->>'require_email')::boolean, require_email)
+    require_email = coalesce((p->>'require_email')::boolean, require_email),
+    badge_courier_orders = coalesce((p->>'badge_courier_orders')::int, badge_courier_orders),
+    badge_merchant_orders = coalesce((p->>'badge_merchant_orders')::int, badge_merchant_orders)
   where id = 1;
   if exists (select 1 from settings where commission_per_order < 0 or min_top_up < 0 or offer_timeout_sec < 3
              or min_daily_online_hours < 0 or warnings_before_fine < 1 or fine_amount < 0
-             or referral_points_per_invite < 0 or referral_points_threshold < 1 or referral_reward_amount < 0) then
+             or referral_points_per_invite < 0 or referral_points_threshold < 1 or referral_reward_amount < 0
+             or badge_courier_orders < 1 or badge_merchant_orders < 1) then
     perform fail('قيمة غير صحيحة في الإعدادات');
   end if;
+  perform refresh_badges();
 end $$;
 
 -- Makes the account with this phone number an admin. Run it yourself in the
@@ -1282,6 +1344,7 @@ grant execute on all functions in schema public to authenticated;
 revoke execute on function run_dispatch_round(uuid) from public, anon, authenticated;
 revoke execute on function dispatch_tick() from public, anon, authenticated;
 revoke execute on function daily_activity_review(date) from public, anon, authenticated;
+revoke execute on function refresh_badges() from public, anon, authenticated;
 revoke execute on function make_admin(text) from public, anon, authenticated;
 revoke execute on function reward_referrer(uuid) from public, anon, authenticated;
 revoke execute on function post_system_message(uuid, text) from public, anon, authenticated;

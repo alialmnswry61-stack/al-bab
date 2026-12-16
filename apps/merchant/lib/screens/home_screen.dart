@@ -43,7 +43,15 @@ class _HomeScreenState extends State<HomeScreen> {
       length: 2,
       child: Scaffold(
         appBar: AppBar(
-          title: Text(widget.merchant.name),
+          title: Row(
+            children: [
+              Flexible(child: Text(widget.merchant.name)),
+              if (widget.merchant.featured) ...[
+                const SizedBox(width: 8),
+                const FeaturedBadge(label: 'محل مميز', small: true),
+              ],
+            ],
+          ),
           actions: [
             IconButton(onPressed: signOut, icon: const Icon(Icons.logout)),
           ],

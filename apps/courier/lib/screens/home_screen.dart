@@ -881,9 +881,19 @@ class _Menu extends StatelessWidget {
               children: [
                 const AlBabLogo(size: 56),
                 const SizedBox(height: 8),
-                Text(
-                  courier.name,
-                  style: Theme.of(context).textTheme.titleMedium,
+                Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        courier.name,
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                    ),
+                    if (courier.featured) ...[
+                      const SizedBox(width: 8),
+                      const FeaturedBadge(label: 'مندوب مميز', small: true),
+                    ],
+                  ],
                 ),
                 Text(courier.phone, textDirection: TextDirection.ltr),
               ],

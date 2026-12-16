@@ -76,6 +76,59 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
         : '${z.name} • ${formatIqd(fee)}';
   }
 
+  /// Searchable list of areas, nearest to the shop first.
+  Future<Zone?> _pickZone(List<Zone> zones, AppSettings settings) {
+    final here = widget.merchant.location;
+    final sorted = [...zones];
+    if (here != null) {
+      double d(Zone z) =>
+          z.center == null ? double.infinity : distanceKm(here, z.center!);
+      sorted.sort((a, b) => d(a).compareTo(d(b)));
+    }
+    var query = '';
+    return showModalBottomSheet<Zone>(
+      context: context,
+      isScrollControlled: true,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setSheet) {
+          final shown = sorted
+              .where((z) => query.isEmpty || z.name.contains(query))
+              .toList();
+          return SizedBox(
+            height: MediaQuery.sizeOf(context).height * 0.85,
+            child: Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: TextField(
+                    autofocus: true,
+                    decoration: const InputDecoration(
+                      prefixIcon: Icon(Icons.search),
+                      hintText: 'ابحث عن الحي، مثل: الأمير أو كندة',
+                    ),
+                    onChanged: (v) => setSheet(() => query = v.trim()),
+                  ),
+                ),
+                Expanded(
+                  child: shown.isEmpty
+                      ? const Center(child: Text('لا توجد منطقة بهذا الاسم'))
+                      : ListView.builder(
+                          itemCount: shown.length,
+                          itemBuilder: (context, i) => ListTile(
+                            leading: const Icon(Icons.place_outlined),
+                            title: Text(_zoneLabel(shown[i], settings)),
+                            onTap: () => Navigator.pop(context, shown[i]),
+                          ),
+                        ),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   Widget _line(String label, String value, {bool bold = false}) => Padding(
     padding: const EdgeInsets.symmetric(vertical: 2),
     child: Row(
@@ -109,20 +162,33 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
               children: [
                 StreamBuilder<List<Zone>>(
                   stream: AlBabApi.instance.zones(),
-                  builder: (context, snap) => DropdownButtonFormField<Zone>(
+                  builder: (context, snap) => FormField<Zone>(
                     initialValue: _zone,
-                    decoration: const InputDecoration(
-                      labelText: 'منطقة الزبون',
-                    ),
-                    items: [
-                      for (final z in snap.data ?? const <Zone>[])
-                        DropdownMenuItem(
-                          value: z,
-                          child: Text(_zoneLabel(z, settings)),
+                    validator: (_) => _zone == null ? 'اختر المنطقة' : null,
+                    builder: (field) => InkWell(
+                      onTap: () async {
+                        final z = await _pickZone(
+                          snap.data ?? const <Zone>[],
+                          settings,
+                        );
+                        if (z != null) {
+                          setState(() => _zone = z);
+                          field.didChange(z);
+                        }
+                      },
+                      child: InputDecorator(
+                        decoration: InputDecoration(
+                          labelText: 'منطقة الزبون',
+                          errorText: field.errorText,
+                          suffixIcon: const Icon(Icons.search),
                         ),
-                    ],
-                    validator: (v) => v == null ? 'اختر المنطقة' : null,
-                    onChanged: (z) => setState(() => _zone = z),
+                        child: Text(
+                          _zone == null
+                              ? 'اضغط لاختيار الحي أو المنطقة'
+                              : _zone!.name,
+                        ),
+                      ),
+                    ),
                   ),
                 ),
                 if (_zone != null)

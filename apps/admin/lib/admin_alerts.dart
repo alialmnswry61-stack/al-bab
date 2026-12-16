@@ -35,6 +35,7 @@ class AdminAlerts extends ChangeNotifier {
   // Ids already known, so only new ones raise a notification. Null until the
   // first load, which never notifies.
   Set<String>? _pendingCourierIds, _pendingMerchantIds, _messageIds;
+  Set<String>? _pendingPhotoIds;
   final _courierNames = <String, String>{};
   final _merchantNames = <String, String>{};
 
@@ -102,7 +103,21 @@ class AdminAlerts extends ChangeNotifier {
       }
     }
     _pendingCourierIds = pending;
-    pendingCouriers = pending.length;
+    // New photos waiting for approval.
+    final photos = {
+      for (final c in list)
+        if (c.pendingPhotoPath != null) c.id,
+    };
+    if (_pendingPhotoIds != null) {
+      for (final id in photos.difference(_pendingPhotoIds!)) {
+        _alert(
+          'صورة جديدة لمندوب',
+          '${_courierNames[id]} أرسل صورة جديدة للموافقة',
+        );
+      }
+    }
+    _pendingPhotoIds = photos;
+    pendingCouriers = pending.union(photos).length;
     notifyListeners();
   }
 

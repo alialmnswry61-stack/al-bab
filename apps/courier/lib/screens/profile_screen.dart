@@ -1,8 +1,10 @@
 import 'package:al_bab_core/al_bab_core.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// Courier settings: account details. The photo is the selfie taken at
-/// signup and can't be changed here.
+import 'doc_checker.dart';
+
+/// Courier settings: account details. A new photo is a live selfie that the
+/// admin approves before it replaces the current one.
 class ProfileScreen extends StatelessWidget {
   const ProfileScreen({super.key, required this.courierId});
   final String courierId;
@@ -46,11 +48,24 @@ class ProfileScreen extends StatelessWidget {
                   ),
                 ),
               ),
+              if (c.featured) ...[
+                const SizedBox(height: 8),
+                const Center(child: FeaturedBadge(label: 'مندوب مميز')),
+              ],
               const SizedBox(height: 8),
-              const Text(
-                'صورتك هي الصورة التي التقطتها عند التسجيل. لتغييرها تواصل مع الإدارة.',
-                textAlign: TextAlign.center,
-              ),
+              if (c.pendingPhotoPath != null)
+                const Text(
+                  'أرسلت صورة جديدة، وهي بانتظار موافقة الإدارة.',
+                  textAlign: TextAlign.center,
+                )
+              else
+                Center(
+                  child: OutlinedButton.icon(
+                    onPressed: () => _changePhoto(context),
+                    icon: const Icon(Icons.camera_alt),
+                    label: const Text('تغيير الصورة'),
+                  ),
+                ),
               const SizedBox(height: 16),
               ListTile(
                 leading: const Icon(Icons.person),
@@ -81,5 +96,17 @@ class ProfileScreen extends StatelessWidget {
         },
       ),
     );
+  }
+
+  Future<void> _changePhoto(BuildContext context) async {
+    final shot = await Navigator.push<LiveSelfieResult>(
+      context,
+      MaterialPageRoute(builder: (_) => const LiveSelfieScreen()),
+    );
+    if (shot == null || !context.mounted) return;
+    await runWithFeedback(context, () async {
+      final path = await uploadImage(shot.bytes, 'photo');
+      await AlBabApi.instance.rpc('request_photo_change', {'p_path': path});
+    }, success: 'أرسلنا صورتك للإدارة، وستظهر بعد الموافقة');
   }
 }

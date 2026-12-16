@@ -39,6 +39,7 @@ class CouriersScreen extends StatelessWidget {
 /// approval or for the corrections the admin asked for.
 bool needsReview(Courier c) =>
     !c.reviewed ||
+    c.pendingPhotoPath != null ||
     c.status == AccountStatus.pending ||
     c.status == AccountStatus.needs_changes;
 bool _active(Courier c) => c.status == AccountStatus.active;
@@ -71,7 +72,19 @@ class _CourierList extends StatelessWidget {
                 smallSize: 14,
                 child: AlBabAvatar(c.avatarPath),
               ),
-              title: Text(c.name),
+              title: Row(
+                children: [
+                  Flexible(child: Text(c.name)),
+                  if (c.featured) ...[
+                    const SizedBox(width: 6),
+                    const FeaturedBadge(small: true),
+                  ],
+                  if (c.pendingPhotoPath != null) ...[
+                    const SizedBox(width: 6),
+                    const Chip(label: Text('صورة جديدة')),
+                  ],
+                ],
+              ),
               subtitle: Text(
                 '${c.phone} • إنذارات الأسبوع: ${c.weeklyWarnings}'
                 '${c.referrerName == null ? '' : ' • مدعو من ${c.referrerName}'}',
@@ -282,6 +295,65 @@ class CourierDetailScreen extends StatelessWidget {
                     ],
                   ),
                   const SizedBox(height: 12),
+                  if (c.featured)
+                    const Padding(
+                      padding: EdgeInsets.only(bottom: 12),
+                      child: Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: FeaturedBadge(label: 'مندوب مميز'),
+                      ),
+                    ),
+                  if (c.pendingPhotoPath != null)
+                    Card(
+                      color: Theme.of(context).colorScheme.secondaryContainer,
+                      child: Padding(
+                        padding: const EdgeInsets.all(12),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'صورة جديدة بانتظار موافقتك '
+                              '(${formatDateTime(c.pendingPhotoAt)})',
+                              style: Theme.of(context).textTheme.titleMedium,
+                            ),
+                            const SizedBox(height: 8),
+                            Wrap(
+                              spacing: 12,
+                              runSpacing: 12,
+                              children: [
+                                _Doc('الصورة الحالية', c.avatarPath),
+                                _Doc(
+                                  'الصورة الجديدة (حية)',
+                                  c.pendingPhotoPath,
+                                ),
+                                _Doc(
+                                  'صورة البطاقة الوطنية',
+                                  c.nationalIdFrontPath,
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                            Row(
+                              children: [
+                                FilledButton.icon(
+                                  onPressed: () =>
+                                      _reviewPhoto(context, c, true),
+                                  icon: const Icon(Icons.check),
+                                  label: const Text('موافقة'),
+                                ),
+                                const SizedBox(width: 8),
+                                OutlinedButton.icon(
+                                  onPressed: () =>
+                                      _reviewPhoto(context, c, false),
+                                  icon: const Icon(Icons.close),
+                                  label: const Text('رفض'),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
                   Wrap(
                     spacing: 8,
                     runSpacing: 8,
@@ -838,3 +910,13 @@ Future<void> eraseAccount(BuildContext context, String kind, String id) async {
     await AlBabApi.instance.rpc('erase_account', {'p_kind': kind, 'p_id': id});
   }, success: 'تم حذف بيانات الحساب');
 }
+
+Future<void> _reviewPhoto(BuildContext context, Courier c, bool approve) =>
+    runWithFeedback(
+      context,
+      () => AlBabApi.instance.rpc('review_photo_change', {
+        'p_courier': c.id,
+        'p_approve': approve,
+      }),
+      success: approve ? 'تم اعتماد الصورة الجديدة' : 'تم رفض الصورة',
+    );

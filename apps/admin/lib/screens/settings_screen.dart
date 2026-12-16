@@ -63,6 +63,14 @@ class _SettingsFormState extends State<_SettingsForm> {
       'مبلغ المكافأة في المحفظة (دينار)',
       _c(widget.settings.referralRewardAmount),
     ),
+    'badge_courier_orders': (
+      'شارة المندوب المميز: عدد الطلبات المسلّمة خلال 30 يوماً',
+      _c(widget.settings.badgeCourierOrders),
+    ),
+    'badge_merchant_orders': (
+      'شارة المحل المميز: عدد الطلبات المسلّمة خلال 30 يوماً',
+      _c(widget.settings.badgeMerchantOrders),
+    ),
   };
   late final _zain = TextEditingController(
     text: widget.settings.zainCashNumber,

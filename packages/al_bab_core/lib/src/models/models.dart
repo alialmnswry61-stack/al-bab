@@ -69,7 +69,11 @@ class Merchant {
       reviewed = r['reviewed'] != false,
       email = r['email'],
       deletionRequestedAt = _ts(r['deletion_requested_at']),
+      featured = r['featured'] == true,
       createdAt = _ts(r['created_at']);
+
+  /// "Featured" badge: one of the most active shops of the last 30 days.
+  final bool featured;
 
   /// The owner asked to delete the account.
   final DateTime? deletionRequestedAt;
@@ -125,7 +129,17 @@ class Courier {
       email = r['email'],
       deletionRequestedAt = _ts(r['deletion_requested_at']),
       docCheck = (r['doc_check'] as Map?)?.cast<String, dynamic>() ?? const {},
-      photoPath = r['photo_path'];
+      photoPath = r['photo_path'],
+      pendingPhotoPath = r['pending_photo_path'],
+      pendingPhotoAt = _ts(r['pending_photo_at']),
+      featured = r['featured'] == true;
+
+  /// A new live photo waiting for the admin's approval.
+  final String? pendingPhotoPath;
+  final DateTime? pendingPhotoAt;
+
+  /// "Featured" badge: one of the most active couriers of the last 30 days.
+  final bool featured;
 
   /// The owner asked to delete the account.
   final DateTime? deletionRequestedAt;
@@ -143,7 +157,7 @@ class Courier {
   final bool reviewed;
   final String? nationalIdNumber, residenceCardNumber;
 
-  /// Profile photo chosen by the courier (null = the signup selfie).
+  /// Approved new photo (null = the signup selfie).
   final String? photoPath;
   String? get avatarPath => photoPath ?? selfiePath;
 
@@ -330,6 +344,9 @@ class AppSettings {
           (r?['referral_points_threshold'] as num?)?.toInt() ?? 50,
       referralRewardAmount =
           (r?['referral_reward_amount'] as num?)?.toInt() ?? 5000,
+      badgeCourierOrders = (r?['badge_courier_orders'] as num?)?.toInt() ?? 40,
+      badgeMerchantOrders =
+          (r?['badge_merchant_orders'] as num?)?.toInt() ?? 40,
       zainCashNumber = r?['zain_cash_number'] ?? '07808799567',
       qiCardNumber = r?['qi_card_number'] ?? '07808799567',
       autoApprove = r?['auto_approve'] != false,
@@ -358,7 +375,9 @@ class AppSettings {
       fineAmount,
       referralPointsPerInvite,
       referralPointsThreshold,
-      referralRewardAmount;
+      referralRewardAmount,
+      badgeCourierOrders,
+      badgeMerchantOrders;
 
   /// New couriers and shops are activated right after the automatic checks.
   final bool autoApprove;

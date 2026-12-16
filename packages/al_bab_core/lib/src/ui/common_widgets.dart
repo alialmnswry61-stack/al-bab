@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../api.dart';
+import '../theme.dart';
 import '../uploads.dart';
 
 /// Runs [action], shows a spinner dialog meanwhile and the server's Arabic
@@ -137,6 +138,44 @@ class AlBabAvatar extends StatelessWidget {
                 child: Icon(icon, size: size * 0.6),
               )
             : StorageImage(path, key: ValueKey(path), height: size),
+      ),
+    );
+  }
+}
+
+/// "Featured" badge (lime star on royal purple) for the most active
+/// couriers and shops of the last 30 days.
+class FeaturedBadge extends StatelessWidget {
+  const FeaturedBadge({super.key, this.label = 'مميز', this.small = false});
+  final String label;
+  final bool small;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: EdgeInsets.symmetric(
+        horizontal: small ? 6 : 12,
+        vertical: small ? 2 : 5,
+      ),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(colors: [qwkPurple, qwkPurpleLight]),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: qwkLime, width: 1.5),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.star_rounded, color: qwkLime, size: small ? 14 : 18),
+          const SizedBox(width: 4),
+          Text(
+            label,
+            style: TextStyle(
+              color: Colors.white,
+              fontWeight: FontWeight.bold,
+              fontSize: small ? 11 : 13,
+            ),
+          ),
+        ],
       ),
     );
   }

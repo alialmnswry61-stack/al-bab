@@ -367,4 +367,20 @@ select pg_temp.check((select name = 'حساب محذوف' and national_id_number
 select pg_temp.check((select count(*) from messages where user_id = :C6) = 0, 'messages erased');
 select pg_temp.check(not phone_registered('07700000008'), 'phone free again');
 
+-- New photo: the courier sends it, the admin approves it.
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000c8');
+select request_photo_change('00000000-0000-0000-0000-0000000000c8/newphoto');
+select pg_temp.expect_error($$select review_photo_change('00000000-0000-0000-0000-0000000000c8', true)$$, 'صلاحية');
+select pg_temp.as_user(:A);
+select review_photo_change('00000000-0000-0000-0000-0000000000c8', true);
+select pg_temp.check((select photo_path = '00000000-0000-0000-0000-0000000000c8/newphoto' and pending_photo_path is null
+  from couriers where id = '00000000-0000-0000-0000-0000000000c8'), 'photo change approved');
+
+-- Featured badge with a low threshold.
+select update_settings('{"badge_courier_orders": 1, "badge_merchant_orders": 1}');
+select pg_temp.check((select count(*) from merchants where featured) >= 1, 'merchant badge');
+select pg_temp.check(not exists (select 1 from couriers where featured and status <> 'active'), 'badge only for active');
+select update_settings('{"badge_courier_orders": 40, "badge_merchant_orders": 40}');
+select pg_temp.check(not exists (select 1 from merchants where featured), 'badge removed');
+
 \echo 'ALL DATABASE TESTS PASSED'

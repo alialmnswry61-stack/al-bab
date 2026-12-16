@@ -31,9 +31,19 @@ class MerchantsScreen extends StatelessWidget {
               final m = list[i];
               return ListTile(
                 leading: AlBabAvatar(m.photoPath, size: 52, icon: Icons.store),
-                title: Text(
-                  m.name,
-                  style: const TextStyle(fontWeight: FontWeight.bold),
+                title: Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        m.name,
+                        style: const TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                    ),
+                    if (m.featured) ...[
+                      const SizedBox(width: 6),
+                      const FeaturedBadge(small: true),
+                    ],
+                  ],
                 ),
                 trailing: !m.reviewed
                     ? const Chip(label: Text('جديد'))

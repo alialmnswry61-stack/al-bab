@@ -50,7 +50,8 @@ select cron.schedule('albab-dispatch', '5 seconds', 'select public.dispatch_tick
 select cron.unschedule(jobid) from cron.job where jobname = 'albab-daily-review';
 select cron.schedule('albab-daily-review', '10 21 * * *', 'select public.daily_activity_review()');
 
--- ---------- Launch delivery areas: Najaf governorate (approximate centers; edit in the admin app) ----------
+-- ---------- Launch delivery areas: Najaf governorate (approximate centers; edit in the admin app).
+-- The full list of Najaf and Kufa neighbourhoods is in zones_najaf.sql. ----------
 insert into public.zones (name, lat, lng)
 select * from (values
   ('النجف - المدينة القديمة', 31.9961, 44.3147), ('الكوفة', 32.0300, 44.4000),

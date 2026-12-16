@@ -41,6 +41,14 @@ class MerchantDetailScreen extends StatelessWidget {
             padding: const EdgeInsets.all(16),
             children: [
               if (m.photoPath != null) StorageImage(m.photoPath, height: 180),
+              if (m.featured)
+                const Padding(
+                  padding: EdgeInsets.only(top: 8),
+                  child: Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: FeaturedBadge(label: 'محل مميز'),
+                  ),
+                ),
               ListTile(
                 leading: const Icon(Icons.store),
                 title: Text('${m.name} (${m.categoryLabel})'),
