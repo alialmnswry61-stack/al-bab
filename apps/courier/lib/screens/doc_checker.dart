@@ -169,6 +169,10 @@ class _LiveSelfieScreenState extends State<LiveSelfieScreen> {
   /// green, and only then do the steps go on or can a photo be taken.
   bool _inFrame = false;
 
+  /// Where the face is (shown small under the instructions, so a screenshot
+  /// tells what the detector sees).
+  String _place = '';
+
   /// Frame rotations to try. Phones differ in how the front camera is
   /// mounted; when no face is found for a while the next one is tried, and
   /// the one that finds a face is kept.
@@ -347,11 +351,14 @@ class _LiveSelfieScreenState extends State<LiveSelfieScreen> {
         final box = f.boundingBox;
         final cx = box.center.dx / w, cy = box.center.dy / h;
         final size = box.width / w;
-        if (size < 0.28) {
+        _place =
+            'الموضع ${(cx * 100).round()}% / ${(cy * 100).round()}%'
+            '   الحجم ${(size * 100).round()}%';
+        if (size < 0.18) {
           placeHint = 'قرّب الهاتف من وجهك';
-        } else if (size > 0.80) {
+        } else if (size > 0.90) {
           placeHint = 'أبعد الهاتف قليلاً';
-        } else if ((cx - 0.5).abs() > 0.15 || (cy - 0.45).abs() > 0.17) {
+        } else if ((cx - 0.5).abs() > 0.22 || (cy - 0.5).abs() > 0.25) {
           placeHint = 'ضع وجهك في وسط الإطار';
         }
       }
@@ -360,7 +367,7 @@ class _LiveSelfieScreenState extends State<LiveSelfieScreen> {
         _inFrame = inFrame;
         _hint = placeHint ?? (facingCamera ? '' : 'انظر مباشرة إلى الكاميرا');
         _status =
-            'وجه ✓   ابتسامة ${smile == null ? '-' : '${(smile * 100).round()}%'}'
+            '$_place\nوجه ✓   ابتسامة ${smile == null ? '-' : '${(smile * 100).round()}%'}'
             '   العينان ${eyes == null ? '-' : '${(eyes * 100).round()}%'}';
       });
       if (!inFrame) return;
