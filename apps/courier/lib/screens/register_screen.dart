@@ -55,7 +55,8 @@ class _RegisterCourierScreenState extends State<RegisterCourierScreen> {
   static const _docs = {
     'nationalIdFront': ('البطاقة الوطنية - الوجه الأمامي', ImageSource.camera),
     'nationalIdBack': ('البطاقة الوطنية - الوجه الخلفي', ImageSource.camera),
-    'residenceCard': ('بطاقة السكن', ImageSource.camera),
+    'residenceCard': ('بطاقة السكن - الوجه الأمامي', ImageSource.camera),
+    'residenceCardBack': ('بطاقة السكن - الوجه الخلفي', ImageSource.camera),
     'selfie': ('صورة شخصية حية (ابتسم ثم ارمش)', ImageSource.camera),
   };
 
@@ -63,18 +64,19 @@ class _RegisterCourierScreenState extends State<RegisterCourierScreen> {
     'nationalIdFront': CardKind.nationalFront,
     'nationalIdBack': CardKind.nationalBack,
     'residenceCard': CardKind.residence,
+    'residenceCardBack': CardKind.residenceBack,
   };
 
   Future<void> _take(String key, ImageSource source) async {
     if (key == 'selfie') {
-      final bytes = await Navigator.push<Uint8List>(
+      final shot = await Navigator.push<LiveSelfieResult>(
         context,
         MaterialPageRoute(builder: (_) => const LiveSelfieScreen()),
       );
-      if (bytes != null) {
+      if (shot != null) {
         setState(() {
-          _photos[key] = bytes;
-          _liveSelfie = true;
+          _photos[key] = shot.bytes;
+          _liveSelfie = shot.live;
         });
       }
       return;
@@ -143,7 +145,10 @@ class _RegisterCourierScreenState extends State<RegisterCourierScreen> {
 
   bool get _residenceMatches {
     final typed = _residenceCard.text.trim().replaceAll(RegExp(r'[\s\-]'), '');
-    return _numbersOf(['residenceCard']).any((n) => n.contains(typed));
+    return _numbersOf([
+      'residenceCard',
+      'residenceCardBack',
+    ]).any((n) => n.contains(typed));
   }
 
   Map<String, dynamic> get _docCheck => {
@@ -209,7 +214,12 @@ class _RegisterCourierScreenState extends State<RegisterCourierScreen> {
       // Fingerprints of the card photos: the same photo can't be used for
       // two accounts.
       final hashes = [
-        for (final k in ['nationalIdFront', 'nationalIdBack', 'residenceCard'])
+        for (final k in [
+          'nationalIdFront',
+          'nationalIdBack',
+          'residenceCard',
+          'residenceCardBack',
+        ])
           sha256.convert(_photos[k]!).toString(),
       ];
       await AlBabApi.instance.rpc('register_courier', {
@@ -217,6 +227,7 @@ class _RegisterCourierScreenState extends State<RegisterCourierScreen> {
         'p_national_id_front_path': paths['nationalIdFront'],
         'p_national_id_back_path': paths['nationalIdBack'],
         'p_residence_card_path': paths['residenceCard'],
+        'p_residence_card_back_path': paths['residenceCardBack'],
         'p_selfie_path': paths['selfie'],
         'p_signature_path': signaturePath,
         'p_pledge_accepted': true,

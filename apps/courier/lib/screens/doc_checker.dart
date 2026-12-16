@@ -12,7 +12,7 @@ import 'package:path_provider/path_provider.dart';
 /// offline). It makes cheating harder; it cannot prove a card is genuine,
 /// which needs the government's records, so the admin still reviews.
 
-enum CardKind { nationalFront, nationalBack, residence }
+enum CardKind { nationalFront, nationalBack, residence, residenceBack }
 
 class CardCheck {
   CardCheck({required this.isCard, required this.reason, required this.text});
@@ -79,7 +79,8 @@ Future<CardCheck> checkCard(Uint8List bytes, CardKind kind) async {
       // The back has the machine-readable lines (<<<) and numbers.
       CardKind.nationalBack =>
         text.contains('<<') || (digits >= 12 && letters >= 20),
-      CardKind.residence => letters >= 8 || digits >= 4,
+      CardKind.residence ||
+      CardKind.residenceBack => letters >= 8 || digits >= 4,
     };
     return CardCheck(
       isCard: ok,
@@ -93,6 +94,8 @@ Future<CardCheck> checkCard(Uint8List bytes, CardKind kind) async {
                 'لم نجد الوجه الخلفي للبطاقة الوطنية. صوّره كاملاً وبوضوح.',
               CardKind.residence =>
                 'لم نجد بطاقة سكن واضحة في الصورة. صوّرها كاملة بإضاءة جيدة.',
+              CardKind.residenceBack =>
+                'لم نجد الوجه الخلفي لبطاقة السكن. صوّره كاملاً بإضاءة جيدة.',
             },
       text: text,
     );
@@ -121,6 +124,15 @@ Future<int> countFaces(Uint8List bytes) async {
 
 enum _Step { findFace, smile, blinkClose, blinkOpen, done }
 
+/// What [LiveSelfieScreen] returns: the photo, and whether the liveness
+/// steps (smile + blink) were passed. A manual photo ([live] false) is still
+/// accepted, but the account then waits for the admin's review.
+class LiveSelfieResult {
+  const LiveSelfieResult(this.bytes, {required this.live});
+  final Uint8List bytes;
+  final bool live;
+}
+
 /// Live selfie: the front camera watches the face and asks the courier to
 /// smile, then to blink. A printed photo or a picture on another screen
 /// can't do that. The photo is taken automatically at the end and returned.
@@ -137,14 +149,27 @@ class _LiveSelfieScreenState extends State<LiveSelfieScreen> {
     options: FaceDetectorOptions(
       enableClassification: true,
       performanceMode: FaceDetectorMode.fast,
-      minFaceSize: 0.25,
+      minFaceSize: 0.15,
     ),
   );
   _Step _step = _Step.findFace;
   bool _processing = false;
   String? _error;
   String _hint = '';
+  String _status = '';
   Timer? _timeout;
+
+  /// After a while without success the courier may take the photo by hand.
+  bool _offerManual = false;
+
+  /// Frame rotations to try. Phones differ in how the front camera is
+  /// mounted; when no face is found for a while the next one is tried, and
+  /// the one that finds a face is kept.
+  List<InputImageRotation> _rotations = const [];
+  int _rotation = 0;
+  bool _rotationLocked = false;
+  int _framesWithoutFace = 0;
+  int _frameErrors = 0;
 
   @override
   void initState() {
@@ -161,7 +186,7 @@ class _LiveSelfieScreenState extends State<LiveSelfieScreen> {
       );
       final controller = CameraController(
         front,
-        ResolutionPreset.high,
+        ResolutionPreset.medium,
         enableAudio: false,
         imageFormatGroup: ImageFormatGroup.nv21,
       );
@@ -170,20 +195,30 @@ class _LiveSelfieScreenState extends State<LiveSelfieScreen> {
         await controller.dispose();
         return;
       }
+      final sensor = InputImageRotationValue.fromRawValue(
+        front.sensorOrientation,
+      );
+      _rotations = [
+        ?sensor,
+        for (final r in const [
+          InputImageRotation.rotation270deg,
+          InputImageRotation.rotation90deg,
+          InputImageRotation.rotation0deg,
+          InputImageRotation.rotation180deg,
+        ])
+          if (r != sensor) r,
+      ];
       setState(() {
         _camera = controller;
         _step = _Step.findFace;
         _error = null;
+        _offerManual = false;
       });
       await controller.startImageStream(_onFrame);
       _timeout?.cancel();
-      _timeout = Timer(const Duration(seconds: 60), () {
+      _timeout = Timer(const Duration(seconds: 20), () {
         if (_step != _Step.done && mounted) {
-          _stop();
-          setState(
-            () => _error =
-                'انتهى الوقت. تأكد من الإضاءة وأن وجهك وحده داخل الإطار ثم أعد المحاولة.',
-          );
+          setState(() => _offerManual = true);
         }
       });
     } catch (e) {
@@ -201,13 +236,16 @@ class _LiveSelfieScreenState extends State<LiveSelfieScreen> {
 
   InputImage? _toInput(CameraImage image) {
     final c = _camera!;
-    final rotation =
-        InputImageRotationValue.fromRawValue(c.description.sensorOrientation) ??
-        InputImageRotation.rotation270deg;
+    final rotation = _rotations.isEmpty
+        ? (InputImageRotationValue.fromRawValue(
+                c.description.sensorOrientation,
+              ) ??
+              InputImageRotation.rotation270deg)
+        : _rotations[_rotation % _rotations.length];
     final Uint8List bytes;
     if (image.planes.length == 1) {
       bytes = image.planes.first.bytes; // already NV21
-    } else if (image.planes.length == 3) {
+    } else if (image.planes.length == 3 || image.planes.length == 2) {
       bytes = _yuv420ToNv21(image);
     } else {
       return null;
@@ -218,7 +256,7 @@ class _LiveSelfieScreenState extends State<LiveSelfieScreen> {
         size: Size(image.width.toDouble(), image.height.toDouble()),
         rotation: rotation,
         format: InputImageFormat.nv21,
-        bytesPerRow: image.planes.first.bytesPerRow,
+        bytesPerRow: image.width,
       ),
     );
   }
@@ -226,7 +264,8 @@ class _LiveSelfieScreenState extends State<LiveSelfieScreen> {
   static Uint8List _yuv420ToNv21(CameraImage image) {
     final w = image.width, h = image.height;
     final out = Uint8List(w * h * 3 ~/ 2);
-    final y = image.planes[0], u = image.planes[1], v = image.planes[2];
+    final y = image.planes[0], u = image.planes[1];
+    final v = image.planes.length > 2 ? image.planes[2] : image.planes[1];
     var i = 0;
     for (var row = 0; row < h; row++) {
       out.setRange(i, i + w, y.bytes, row * y.bytesPerRow);
@@ -251,47 +290,69 @@ class _LiveSelfieScreenState extends State<LiveSelfieScreen> {
       if (input == null) return;
       final faces = await _detector.processImage(input);
       if (!mounted) return;
-      if (faces.length != 1) {
-        setState(
-          () => _hint = faces.isEmpty
-              ? 'ضع وجهك داخل الإطار'
-              : 'يجب أن يظهر وجه واحد فقط',
-        );
+      _frameErrors = 0;
+      if (faces.isEmpty) {
+        _framesWithoutFace++;
+        // Nothing found for a while: try the next rotation.
+        if (!_rotationLocked && _framesWithoutFace % 6 == 0) _rotation++;
+        setState(() {
+          _hint = 'ضع وجهك داخل الإطار، وقرّب الهاتف قليلاً';
+          _status = 'لم يظهر وجه بعد';
+        });
+        return;
+      }
+      _rotationLocked = true;
+      _framesWithoutFace = 0;
+      if (faces.length > 1) {
+        setState(() => _hint = 'يجب أن يظهر وجه واحد فقط');
         return;
       }
       final f = faces.first;
-      final smile = f.smilingProbability ?? 0;
-      final eyes = [
-        f.leftEyeOpenProbability ?? 1,
-        f.rightEyeOpenProbability ?? 1,
-      ];
+      final smile = f.smilingProbability;
+      final left = f.leftEyeOpenProbability;
+      final right = f.rightEyeOpenProbability;
+      final eyes = left == null || right == null ? null : (left + right) / 2;
       final facingCamera =
-          (f.headEulerAngleY ?? 0).abs() < 20 &&
-          (f.headEulerAngleZ ?? 0).abs() < 20;
-      setState(() => _hint = facingCamera ? '' : 'انظر مباشرة إلى الكاميرا');
+          (f.headEulerAngleY ?? 0).abs() < 30 &&
+          (f.headEulerAngleZ ?? 0).abs() < 30;
+      setState(() {
+        _hint = facingCamera ? '' : 'انظر مباشرة إلى الكاميرا';
+        _status =
+            'وجه ✓   ابتسامة ${smile == null ? '-' : '${(smile * 100).round()}%'}'
+            '   العينان ${eyes == null ? '-' : '${(eyes * 100).round()}%'}';
+      });
       if (!facingCamera) return;
       switch (_step) {
         case _Step.findFace:
           setState(() => _step = _Step.smile);
         case _Step.smile:
-          if (smile > 0.8) setState(() => _step = _Step.blinkClose);
+          // No smile score on this phone: go on to the blink.
+          if (smile == null || smile > 0.6) {
+            setState(() => _step = _Step.blinkClose);
+          }
         case _Step.blinkClose:
-          if (eyes.every((e) => e < 0.2)) {
+          if (eyes == null) {
+            await _capture(live: false);
+          } else if (eyes < 0.35) {
             setState(() => _step = _Step.blinkOpen);
           }
         case _Step.blinkOpen:
-          if (eyes.every((e) => e > 0.7)) await _capture();
+          if (eyes == null || eyes > 0.6) await _capture(live: true);
         case _Step.done:
           break;
       }
     } catch (_) {
-      // A bad frame; the next one is tried.
+      // A bad frame; the next one is tried. Many in a row: the live check
+      // doesn't work on this phone, so offer the manual photo at once.
+      if (++_frameErrors >= 10 && mounted && !_offerManual) {
+        setState(() => _offerManual = true);
+      }
     } finally {
       _processing = false;
     }
   }
 
-  Future<void> _capture() async {
+  Future<void> _capture({required bool live}) async {
     setState(() => _step = _Step.done);
     await _stop();
     try {
@@ -299,13 +360,13 @@ class _LiveSelfieScreenState extends State<LiveSelfieScreen> {
       final bytes = await shot.readAsBytes();
       final count = await countFaces(bytes);
       if (!mounted) return;
-      if (count != 1) {
+      if (count > 1 || (live && count == 0)) {
         setState(() {
           _error = 'لم تظهر الصورة وجهاً واحداً واضحاً. أعد المحاولة.';
         });
         return;
       }
-      Navigator.pop(context, bytes);
+      Navigator.pop(context, LiveSelfieResult(bytes, live: live));
     } catch (e) {
       if (mounted) setState(() => _error = 'تعذر التقاط الصورة: $e');
     }
@@ -316,6 +377,7 @@ class _LiveSelfieScreenState extends State<LiveSelfieScreen> {
     setState(() {
       _camera = null;
       _error = null;
+      _step = _Step.findFace;
     });
     await _start();
   }
@@ -334,7 +396,7 @@ class _LiveSelfieScreenState extends State<LiveSelfieScreen> {
     final instruction = switch (_step) {
       _Step.findFace => 'ضع وجهك داخل الإطار',
       _Step.smile => 'ابتسم 😊',
-      _Step.blinkClose => 'أغمض عينيك',
+      _Step.blinkClose => 'أغمض عينيك لحظة ثم افتحهما',
       _Step.blinkOpen => 'افتح عينيك',
       _Step.done => 'جاري التقاط الصورة...',
     };
@@ -414,6 +476,32 @@ class _LiveSelfieScreenState extends State<LiveSelfieScreen> {
                           _hint,
                           style: const TextStyle(color: Colors.amber),
                         ),
+                      if (_status.isNotEmpty)
+                        Text(
+                          _status,
+                          textDirection: TextDirection.rtl,
+                          style: const TextStyle(
+                            color: Colors.white54,
+                            fontSize: 12,
+                          ),
+                        ),
+                      if (_offerManual && _step != _Step.done) ...[
+                        const SizedBox(height: 10),
+                        OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: Colors.white,
+                            side: const BorderSide(color: Colors.white54),
+                          ),
+                          onPressed: () => _capture(live: false),
+                          icon: const Icon(Icons.camera_alt),
+                          label: const Text('التقط الصورة الآن'),
+                        ),
+                        const Text(
+                          'إذا التقطتها يدوياً تراجعها الإدارة قبل تفعيل حسابك.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(color: Colors.white54, fontSize: 12),
+                        ),
+                      ],
                       const SizedBox(height: 4),
                       const Text(
                         'نتأكد أنك شخص حقيقي أمام الكاميرا. لا تُقبل صورة مطبوعة أو من شاشة.',

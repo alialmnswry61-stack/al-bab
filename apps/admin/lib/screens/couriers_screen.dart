@@ -448,7 +448,9 @@ class CourierDetailScreen extends StatelessWidget {
                       _Doc('البطاقة الوطنية (وجه)', c.nationalIdFrontPath),
                       _Doc('السيلفي الحي (قارنه بصورة البطاقة)', c.selfiePath),
                       _Doc('البطاقة الوطنية (ظهر)', c.nationalIdBackPath),
-                      _Doc('بطاقة السكن', c.residenceCardPath),
+                      _Doc('بطاقة السكن (وجه)', c.residenceCardPath),
+                      if (c.residenceCardBackPath != null)
+                        _Doc('بطاقة السكن (ظهر)', c.residenceCardBackPath),
                     ],
                   ),
                   const SizedBox(height: 24),

@@ -107,6 +107,7 @@ class Courier {
       nationalIdFrontPath = r['national_id_front_path'],
       nationalIdBackPath = r['national_id_back_path'],
       residenceCardPath = r['residence_card_path'],
+      residenceCardBackPath = r['residence_card_back_path'],
       selfiePath = r['selfie_path'],
       signaturePath = r['signature_path'],
       pledgeText = r['pledge_text'] ?? '',
@@ -165,6 +166,7 @@ class Courier {
   final String? nationalIdFrontPath,
       nationalIdBackPath,
       residenceCardPath,
+      residenceCardBackPath,
       selfiePath,
       signaturePath;
 }

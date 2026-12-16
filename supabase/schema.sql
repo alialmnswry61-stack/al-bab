@@ -97,6 +97,7 @@ alter table couriers add column if not exists referral_rewarded boolean not null
 --   reviewed = false until the admin has looked at a new (or re-sent) signup.
 alter table couriers add column if not exists national_id_number text;
 alter table couriers add column if not exists residence_card_number text;
+alter table couriers add column if not exists residence_card_back_path text; -- back side of the residence card (2026-12-16)
 alter table couriers add column if not exists doc_hashes text[] not null default '{}'; -- sha256 of the document photos
 alter table couriers add column if not exists reviewed boolean not null default true;
 alter table couriers add column if not exists reviewed_at timestamptz;
@@ -444,6 +445,7 @@ $$;
 drop function if exists register_courier(text, text, text, text, text, text, boolean);
 drop function if exists register_courier(text, text, text, text, text, text, boolean, text);
 drop function if exists register_courier(text, text, text, text, text, text, boolean, text, text, text, text[]);
+drop function if exists register_courier(text, text, text, text, text, text, boolean, text, text, text, text[], jsonb);
 drop function if exists create_order(uuid, text, int, text, text, text);
 
 -- Card numbers typed in Arabic or English digits, without spaces or dashes.
@@ -465,7 +467,8 @@ create or replace function register_courier(p_name text, p_national_id_front_pat
                                             p_national_id_number text default null,
                                             p_residence_card_number text default null,
                                             p_doc_hashes text[] default '{}',
-                                            p_doc_check jsonb default '{}')
+                                            p_doc_check jsonb default '{}',
+                                            p_residence_card_back_path text default null)
 returns text language plpgsql security definer set search_path = public as $$
 declare uid uuid := auth.uid(); existing text; ref couriers%rowtype; st text;
   -- The smart check passed: live selfie, real card photos, and the national
@@ -492,8 +495,8 @@ begin
   if nid !~ '^[0-9]{12}$' then perform fail('رقم البطاقة الوطنية يجب أن يكون 12 رقماً'); end if;
   if length(rid) < 4 or length(rid) > 20 then perform fail('اكتب رقم بطاقة السكن بشكل صحيح'); end if;
   if not (storage_path_ok(p_national_id_front_path) and storage_path_ok(p_national_id_back_path)
-          and storage_path_ok(p_residence_card_path) and storage_path_ok(p_selfie_path)
-          and storage_path_ok(p_signature_path)) then
+          and storage_path_ok(p_residence_card_path) and storage_path_ok(p_residence_card_back_path)
+          and storage_path_ok(p_selfie_path) and storage_path_ok(p_signature_path)) then
     perform fail('أكمل كل الصور والتوقيع');
   end if;
   if cardinality(coalesce(p_doc_hashes, '{}')) > cardinality(hashes) then
@@ -517,12 +520,12 @@ begin
   select case when auto_approve and checked then 'active' else 'pending' end into st from settings where id = 1;
   insert into profiles (id, role) values (uid, 'courier') on conflict (id) do nothing;
   insert into couriers (id, name, phone, national_id_front_path, national_id_back_path,
-                        residence_card_path, selfie_path, signature_path, pledge_text,
+                        residence_card_path, residence_card_back_path, selfie_path, signature_path, pledge_text,
                         referred_by, referrer_name, referrer_phone,
                         national_id_number, residence_card_number, doc_hashes,
                         status, status_note, reviewed, approved_at, email, doc_check)
   values (uid, left(trim(p_name), 80), account_phone(), p_national_id_front_path, p_national_id_back_path,
-          p_residence_card_path, p_selfie_path, p_signature_path,
+          p_residence_card_path, p_residence_card_back_path, p_selfie_path, p_signature_path,
           'أنا ' || left(trim(p_name), 80) || ' ' || courier_pledge(),
           ref.id, ref.name, ref.phone, nid, rid, hashes,
           st, '', false, case when st = 'active' then now() end, account_email(),
@@ -530,7 +533,8 @@ begin
   on conflict (id) do update set name = excluded.name, doc_check = excluded.doc_check,
     national_id_front_path = excluded.national_id_front_path,
     national_id_back_path = excluded.national_id_back_path,
-    residence_card_path = excluded.residence_card_path, selfie_path = excluded.selfie_path,
+    residence_card_path = excluded.residence_card_path,
+    residence_card_back_path = excluded.residence_card_back_path, selfie_path = excluded.selfie_path,
     signature_path = excluded.signature_path, pledge_text = excluded.pledge_text, pledge_signed_at = now(),
     national_id_number = excluded.national_id_number,
     residence_card_number = excluded.residence_card_number, doc_hashes = excluded.doc_hashes,
@@ -975,7 +979,7 @@ begin
       perform fail('المندوب يوصل طلباً الآن');
     end if;
     update couriers set name = 'حساب محذوف', phone = '', national_id_front_path = '', national_id_back_path = '',
-      residence_card_path = '', selfie_path = '', signature_path = '', pledge_text = '', photo_path = null,
+      residence_card_path = '', residence_card_back_path = null, selfie_path = '', signature_path = '', pledge_text = '', photo_path = null,
       national_id_number = null, residence_card_number = null, doc_hashes = '{}', doc_check = '{}', email = null,
       lat = null, lng = null, online = false, status = 'rejected', status_note = 'حُذف الحساب',
       referrer_name = null, referrer_phone = null
