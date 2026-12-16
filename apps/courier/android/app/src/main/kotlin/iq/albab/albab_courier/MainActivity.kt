@@ -19,7 +19,7 @@ import android.graphics.YuvImage
 import android.media.AudioAttributes
 import android.media.AudioManager
 import java.io.ByteArrayOutputStream
-import android.media.MediaPlayer
+import android.media.SoundPool
 import android.media.ToneGenerator
 import android.os.Build
 import android.os.Handler
@@ -37,7 +37,7 @@ import io.flutter.plugin.common.MethodChannel
 /// vibration, silent-mode check, and keeping the screen on while online.
 class MainActivity : FlutterActivity() {
     private var tones: ToneGenerator? = null
-    private var engine: MediaPlayer? = null
+    private var sounds: SoundPool? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -209,42 +209,37 @@ class MainActivity : FlutterActivity() {
         return false
     }
 
-    /// Plays res/raw/engine.ogg on the media volume. The player is kept in a
-    /// field (a player nobody holds can be garbage collected and fall
-    /// silent), and any failure only means no sound, never a crash.
+    /// Plays res/raw/engine.ogg on the media volume with SoundPool (made for
+    /// short sounds: decoded in advance, played as soon as it is loaded).
+    /// Any failure only means no sound, never a crash.
     private fun playEngine() {
         try {
-            engine?.release()
-            val afd = resources.openRawResourceFd(R.raw.engine) ?: return
-            val player = MediaPlayer()
-            player.setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                    .build()
-            )
-            player.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
-            afd.close()
-            player.setOnPreparedListener { it.start() }
-            player.setOnCompletionListener {
-                it.release()
-                if (engine === it) engine = null
+            sounds?.release()
+            val attrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_GAME)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+            val pool = SoundPool.Builder().setMaxStreams(1).setAudioAttributes(attrs).build()
+            sounds = pool
+            pool.setOnLoadCompleteListener { sp, id, status ->
+                if (status == 0) {
+                    try {
+                        val audio = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                        @Suppress("DEPRECATION")
+                        audio.requestAudioFocus(null, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                    } catch (_: Throwable) {}
+                    sp.play(id, 1f, 1f, 1, 0, 1f)
+                }
             }
-            player.setOnErrorListener { mp, _, _ ->
-                mp.release()
-                if (engine === mp) engine = null
-                true
-            }
-            engine = player
-            player.prepareAsync()
+            pool.load(this, R.raw.engine, 1)
         } catch (_: Throwable) {
-            engine = null
+            sounds = null
         }
     }
 
     override fun onDestroy() {
-        engine?.release()
-        engine = null
+        sounds?.release()
+        sounds = null
         tones?.release()
         tones = null
         super.onDestroy()

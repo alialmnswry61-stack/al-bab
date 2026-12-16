@@ -1,7 +1,7 @@
 package iq.albab.albab_merchant
 
 import android.media.AudioAttributes
-import android.media.MediaPlayer
+import android.media.SoundPool
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -9,7 +9,7 @@ import io.flutter.plugin.common.MethodChannel
 /// Channel "qwk/sound": the welcome tone of the opening animation
 /// (res/raw/welcome.ogg), on the media volume.
 class MainActivity : FlutterActivity() {
-    private var player: MediaPlayer? = null
+    private var player: SoundPool? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -20,32 +20,21 @@ class MainActivity : FlutterActivity() {
             }
     }
 
-    /// Any failure only means no sound, never a crash.
+    /// SoundPool (made for short sounds). Any failure only means no sound,
+    /// never a crash.
     private fun playWelcome() {
         try {
             player?.release()
-            val afd = resources.openRawResourceFd(R.raw.welcome) ?: return
-            val mp = MediaPlayer()
-            mp.setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                    .build()
-            )
-            mp.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
-            afd.close()
-            mp.setOnPreparedListener { it.start() }
-            mp.setOnCompletionListener {
-                it.release()
-                if (player === it) player = null
+            val attrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_GAME)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+            val pool = SoundPool.Builder().setMaxStreams(1).setAudioAttributes(attrs).build()
+            player = pool
+            pool.setOnLoadCompleteListener { sp, id, status ->
+                if (status == 0) sp.play(id, 1f, 1f, 1, 0, 1f)
             }
-            mp.setOnErrorListener { p, _, _ ->
-                p.release()
-                if (player === p) player = null
-                true
-            }
-            player = mp
-            mp.prepareAsync()
+            pool.load(this, R.raw.welcome, 1)
         } catch (_: Throwable) {
             player = null
         }
