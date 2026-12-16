@@ -63,6 +63,10 @@ android {
         release {
             signingConfig = signingConfigs.findByName("upload")
                 ?: signingConfigs.getByName("test")
+            // R8 shrinking broke ML Kit face detection on real phones
+            // (getClass() on a null object), so the courier app ships unshrunk.
+            isMinifyEnabled = false
+            isShrinkResources = false
         }
         debug {
             signingConfig = signingConfigs.getByName("test")
