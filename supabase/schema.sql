@@ -170,6 +170,12 @@ values
   ('kia', 'كيا حمل', 1000, 25000, false, false,
    '[{"max_km":3,"fee":15000},{"max_km":6,"fee":20000},{"max_km":10,"fee":25000},{"max_km":15,"fee":30000},{"max_km":25,"fee":40000},{"max_km":40,"fee":50000},{"max_km":60,"fee":65000}]', 4)
 on conflict (code) do nothing;
+-- Search area (km, hexagon centre to corner) for personal requests with
+-- this vehicle: fewer stutas and Kias, so they are searched farther.
+-- null = settings.dispatch_hex_km.
+alter table vehicle_types add column if not exists dispatch_km numeric;
+update vehicle_types set dispatch_km = case code when 'car' then 8 when 'stuta' then 8 when 'kia' then 15 end
+where dispatch_km is null and code in ('car', 'stuta', 'kia');
 -- Passenger trips are built but hidden until the admin turns this on.
 alter table settings add column if not exists passengers_enabled boolean not null default false;
 
@@ -780,6 +786,7 @@ declare
   o orders%rowtype;
   r int;
   max_ring int;
+  hex_km numeric;
   offered uuid[];
 begin
   select * into s from settings where id = 1;
@@ -794,7 +801,8 @@ begin
   end if;
 
   -- Rings needed to cover the hexagon's corners.
-  max_ring := ceil(s.dispatch_hex_km / 0.9 / 1.5)::int + 1;
+  hex_km := coalesce((select dispatch_km from vehicle_types where code = o.vehicle_type), s.dispatch_hex_km);
+  max_ring := ceil(hex_km / 0.9 / 1.5)::int + 1;
   r := o.dispatch_round + 1;
   while r <= max_ring loop
     with chosen as (
@@ -808,7 +816,7 @@ begin
         and c.last_seen_at > now() - interval '3 minutes'
         and c.lat is not null
         and not (c.id = any (o.offered_to))
-        and in_dispatch_hex(h.x, h.y, s.dispatch_hex_km)
+        and in_dispatch_hex(h.x, h.y, hex_km)
         and hex_ring(h.x, h.y) = r
     ), ins as (
       insert into offers (order_id, courier_id, expires_at, distance_to_merchant_km, merchant_name,
@@ -1602,6 +1610,7 @@ begin
     commission = coalesce((p->>'commission')::int, commission),
     min_top_up = coalesce((p->>'min_top_up')::int, min_top_up),
     fee_bands = coalesce(p->'fee_bands', fee_bands),
+    dispatch_km = case when p ? 'dispatch_km' then nullif((p->>'dispatch_km')::numeric, 0) else dispatch_km end,
     takes_shop_orders = coalesce((p->>'takes_shop_orders')::boolean, takes_shop_orders),
     carries_goods = coalesce((p->>'carries_goods')::boolean, carries_goods),
     carries_passengers = coalesce((p->>'carries_passengers')::boolean, carries_passengers),

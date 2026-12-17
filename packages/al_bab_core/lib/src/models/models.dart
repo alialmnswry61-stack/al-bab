@@ -532,6 +532,7 @@ class VehicleType {
       takesShopOrders = r['takes_shop_orders'] == true,
       active = r['active'] != false,
       sort = _int(r['sort']),
+      dispatchKm = (r['dispatch_km'] as num?)?.toDouble(),
       feeBands = [
         for (final b in (r['fee_bands'] as List? ?? const []))
           (
@@ -542,6 +543,9 @@ class VehicleType {
 
   final String code, name;
   final int commission, minTopUp, sort;
+
+  /// Search distance for personal requests (null = the general setting).
+  final double? dispatchKm;
   final bool carriesGoods, carriesPassengers, takesShopOrders, active;
   final List<({double maxKm, int fee})> feeBands;
 

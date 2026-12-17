@@ -53,6 +53,7 @@ class VehiclesScreen extends StatelessWidget {
                       v.code,
                       v.commission,
                       v.minTopUp,
+                      v.dispatchKm,
                       v.active,
                       v.takesShopOrders,
                       v.carriesPassengers,
@@ -81,6 +82,9 @@ class _VehicleFormState extends State<_VehicleForm> {
   late final v = widget.vehicle;
   late final _commission = _c(v.commission);
   late final _minTopUp = _c(v.minTopUp);
+  late final _searchKm = TextEditingController(
+    text: v.dispatchKm == null ? '' : _c(v.dispatchKm!).text,
+  );
   late bool _active = v.active;
   late bool _shop = v.takesShopOrders;
   late bool _passengers = v.carriesPassengers;
@@ -96,6 +100,7 @@ class _VehicleFormState extends State<_VehicleForm> {
       'p': {
         'commission': int.tryParse(_commission.text.trim()) ?? -1,
         'min_top_up': int.tryParse(_minTopUp.text.trim()) ?? -1,
+        'dispatch_km': double.tryParse(_searchKm.text.trim()) ?? 0,
         'active': _active,
         'takes_shop_orders': _shop,
         'carries_passengers': _passengers,
@@ -144,6 +149,15 @@ class _VehicleFormState extends State<_VehicleForm> {
               _num(_commission, 'العمولة لكل رحلة (دينار)'),
               const SizedBox(width: 12),
               _num(_minTopUp, 'أقل تعبئة (دينار)'),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              _num(
+                _searchKm,
+                'مسافة البحث عن مندوب للطلب الشخصي (كم، فارغ = العام)',
+              ),
             ],
           ),
           SwitchListTile(

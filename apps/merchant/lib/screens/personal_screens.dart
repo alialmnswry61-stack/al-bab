@@ -346,7 +346,7 @@ class RequestCourierScreen extends StatefulWidget {
 
 class _RequestCourierScreenState extends State<RequestCourierScreen> {
   final _api = AlBabApi.instance;
-  late final _zones = _api.zones();
+  late final _zones = _api.zones().asBroadcastStream();
   late final _vehicles = _api.vehicleTypes();
   late final _settings = _api.settings();
 
@@ -359,6 +359,52 @@ class _RequestCourierScreenState extends State<RequestCourierScreen> {
   final _dropoffAddress = TextEditingController();
   final _receiver = TextEditingController();
   final _notes = TextEditingController();
+
+  /// Finding the phone's location for the pickup point.
+  bool _locating = false;
+  List<Zone> _allZones = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    _useMyLocation();
+  }
+
+  /// Pickup = where the person is now (GPS), with the nearest area.
+  Future<void> _useMyLocation() async {
+    setState(() => _locating = true);
+    final p = await currentPosition();
+    if (!mounted) return;
+    setState(() => _locating = false);
+    if (p == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'تعذر تحديد موقعك. شغّل الموقع (GPS) أو اختر المنطقة يدوياً.',
+          ),
+        ),
+      );
+      return;
+    }
+    var zones = _allZones;
+    if (zones.isEmpty) zones = await _zones.first;
+    if (!mounted) return;
+    setState(() {
+      _pickupPin = p;
+      _pickup = _nearest(zones, p);
+    });
+  }
+
+  Zone? _nearest(List<Zone> zones, LatLngPoint p) {
+    Zone? nearest;
+    var best = double.infinity;
+    for (final z in zones) {
+      if (z.center == null) continue;
+      final d = distanceKm(p, z.center!);
+      if (d < best) (best, nearest) = (d, z);
+    }
+    return nearest;
+  }
 
   LatLngPoint? get _from => _pickupPin ?? _pickup?.center;
 
@@ -430,16 +476,9 @@ class _RequestCourierScreenState extends State<RequestCourierScreen> {
       ),
     );
     if (p == null) return;
-    Zone? nearest;
-    var best = double.infinity;
-    for (final z in zones) {
-      if (z.center == null) continue;
-      final d = distanceKm(p, z.center!);
-      if (d < best) (best, nearest) = (d, z);
-    }
     setState(() {
       _pickupPin = p;
-      _pickup ??= nearest;
+      _pickup = _nearest(zones, p);
     });
   }
 
@@ -507,6 +546,7 @@ class _RequestCourierScreenState extends State<RequestCourierScreen> {
               if (zones == null || vehicles == null) {
                 return const Center(child: CircularProgressIndicator());
               }
+              _allZones = zones;
               final settings = settingsSnap.data ?? AppSettings.fromRow(null);
               return _form(zones, vehicles, settings);
             },
@@ -535,10 +575,18 @@ class _RequestCourierScreenState extends State<RequestCourierScreen> {
         Card(
           child: ListTile(
             leading: const Icon(Icons.trip_origin, color: Colors.green),
-            title: Text(_pickup?.name ?? 'اختر منطقة الاستلام'),
+            title: Text(
+              _locating
+                  ? 'جاري تحديد موقعك...'
+                  : _pickupPin != null
+                  ? 'موقعي الحالي${_pickup == null ? '' : ' (${_pickup!.name})'}'
+                  : (_pickup?.name ?? 'اختر منطقة الاستلام'),
+            ),
             subtitle: _pickupPin == null
-                ? null
-                : const Text('تم تحديد المكان بالضبط على الخريطة'),
+                ? const Text('اضغط لاختيار منطقة أخرى')
+                : const Text(
+                    'الاستلام من مكانك بالضبط. اضغط لاختيار منطقة أخرى',
+                  ),
             trailing: const Icon(Icons.chevron_left),
             onTap: () async {
               final z = await _pickZone(
@@ -555,13 +603,20 @@ class _RequestCourierScreenState extends State<RequestCourierScreen> {
             },
           ),
         ),
-        Align(
-          alignment: AlignmentDirectional.centerStart,
-          child: TextButton.icon(
-            onPressed: () => _pickPin(zones),
-            icon: const Icon(Icons.my_location),
-            label: const Text('حدد مكان الاستلام بالضبط على الخريطة'),
-          ),
+        Wrap(
+          spacing: 4,
+          children: [
+            TextButton.icon(
+              onPressed: _locating ? null : _useMyLocation,
+              icon: const Icon(Icons.my_location),
+              label: const Text('موقعي الحالي'),
+            ),
+            TextButton.icon(
+              onPressed: () => _pickPin(zones),
+              icon: const Icon(Icons.map),
+              label: const Text('حدد على الخريطة'),
+            ),
+          ],
         ),
         TextField(
           controller: _pickupAddress,
