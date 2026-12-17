@@ -140,6 +140,21 @@ create table if not exists zones (
   active boolean not null default true
 );
 
+-- ---------- Bike or car (2026-12-17) ----------
+-- Each courier rides a bike or drives a car (older couriers are bikes). The
+-- shop chooses which one it wants for every order; a car order costs
+-- settings.car_extra_fee more than the same bike order.
+alter table settings add column if not exists car_extra_fee int not null default 1000;
+alter table couriers add column if not exists vehicle_type text not null default 'bike';
+alter table couriers drop constraint if exists couriers_vehicle_type_check;
+alter table couriers add constraint couriers_vehicle_type_check check (vehicle_type in ('bike', 'car'));
+-- A car's papers: plate number, driving licence (إجازة السوق), registration
+-- (السنوية) and a photo of the car showing the plate.
+alter table couriers add column if not exists vehicle_plate text;
+alter table couriers add column if not exists driving_licence_path text;
+alter table couriers add column if not exists vehicle_registration_path text;
+alter table couriers add column if not exists vehicle_photo_path text;
+
 -- ---------- Orders ----------
 create table if not exists orders (
   id uuid primary key default gen_random_uuid(),
@@ -183,6 +198,21 @@ create index if not exists orders_merchant_idx on orders (merchant_id, created_a
 create index if not exists orders_courier_idx on orders (courier_id, created_at desc);
 alter table orders add column if not exists search_started_at timestamptz not null default now();
 create index if not exists orders_searching_idx on orders (round_expires_at) where status = 'searching';
+-- Bike or car, chosen by the shop.
+alter table orders add column if not exists vehicle_type text not null default 'bike';
+alter table orders drop constraint if exists orders_vehicle_type_check;
+alter table orders add constraint orders_vehicle_type_check check (vehicle_type in ('bike', 'car'));
+-- Several orders in one trip: the courier takes order_count orders from the
+-- shop at once and delivers them one by one. The customers' places are not
+-- known in advance: at each customer the courier saves where they are, and
+-- that stop's fee comes from its distance to the shop. `stops` holds one
+-- entry per handled order: {n, status delivered|refused|returned, lat, lng,
+-- zone_name, km, fee, commission, phone, reason, at}. delivery_fee and
+-- commission are the sums of the delivered stops.
+alter table orders add column if not exists order_count int not null default 1;
+alter table orders drop constraint if exists orders_order_count_check;
+alter table orders add constraint orders_order_count_check check (order_count between 1 and 10);
+alter table orders add column if not exists stops jsonb not null default '[]';
 
 create table if not exists offers (
   id uuid primary key default gen_random_uuid(),
@@ -202,6 +232,8 @@ create table if not exists offers (
   unique (order_id, courier_id)
 );
 create index if not exists offers_courier_idx on offers (courier_id, status);
+alter table offers add column if not exists vehicle_type text not null default 'bike';
+alter table offers add column if not exists order_count int not null default 1;
 
 create table if not exists wallet_transactions (
   id uuid primary key default gen_random_uuid(),
@@ -335,6 +367,12 @@ language sql stable as $$
   where km <= (b->>'max_km')::numeric
   order by (b->>'max_km')::numeric
   limit 1
+$$;
+
+-- Fee of one delivery: the distance band, plus the extra for a car.
+create or replace function order_fee(km double precision, vehicle text) returns int
+language sql stable as $$
+  select fee_for_distance(km) + case when vehicle = 'car' then (select car_extra_fee from settings where id = 1) else 0 end
 $$;
 
 create or replace function baghdad_day(t timestamptz) returns date
@@ -479,6 +517,8 @@ drop function if exists register_courier(text, text, text, text, text, text, boo
 drop function if exists register_courier(text, text, text, text, text, text, boolean, text, text, text, text[]);
 drop function if exists register_courier(text, text, text, text, text, text, boolean, text, text, text, text[], jsonb);
 drop function if exists create_order(uuid, text, int, text, text, text);
+drop function if exists create_order(uuid, text, int, text, text, text, int);
+drop function if exists register_courier(text, text, text, text, text, text, boolean, text, text, text, text[], jsonb, text);
 
 -- Card numbers typed in Arabic or English digits, without spaces or dashes.
 create or replace function normalize_doc_number(p text) returns text language sql immutable as $$
@@ -500,9 +540,16 @@ create or replace function register_courier(p_name text, p_national_id_front_pat
                                             p_residence_card_number text default null,
                                             p_doc_hashes text[] default '{}',
                                             p_doc_check jsonb default '{}',
-                                            p_residence_card_back_path text default null)
+                                            p_residence_card_back_path text default null,
+                                            p_vehicle_type text default 'bike',
+                                            p_vehicle_plate text default null,
+                                            p_driving_licence_path text default null,
+                                            p_vehicle_registration_path text default null,
+                                            p_vehicle_photo_path text default null)
 returns text language plpgsql security definer set search_path = public as $$
 declare uid uuid := auth.uid(); existing text; ref couriers%rowtype; st text;
+  vt text := coalesce(nullif(trim(p_vehicle_type), ''), 'bike');
+  plate text := nullif(left(trim(coalesce(p_vehicle_plate, '')), 30), '');
   -- The smart check passed: live selfie, real card photos, and the national
   -- number read from the card matches the typed one. Otherwise the account
   -- waits for the admin even when auto approval is on.
@@ -531,6 +578,15 @@ begin
           and storage_path_ok(p_selfie_path) and storage_path_ok(p_signature_path)) then
     perform fail('أكمل كل الصور والتوقيع');
   end if;
+  -- A bike needs nothing more; a car needs its papers and plate number.
+  if vt not in ('bike', 'car') then perform fail('اختر دراجة أو سيارة'); end if;
+  if vt = 'car' then
+    if not (storage_path_ok(p_driving_licence_path) and storage_path_ok(p_vehicle_registration_path)
+            and storage_path_ok(p_vehicle_photo_path)) then
+      perform fail('صوّر إجازة السوق والسنوية وصورة السيارة');
+    end if;
+    if plate is null then perform fail('اكتب رقم لوحة السيارة'); end if;
+  end if;
   if cardinality(coalesce(p_doc_hashes, '{}')) > cardinality(hashes) then
     perform fail('صورت نفس الصورة أكثر من مرة. صوّر كل وجه من البطاقات على حدة');
   end if;
@@ -555,14 +611,24 @@ begin
                         residence_card_path, residence_card_back_path, selfie_path, signature_path, pledge_text,
                         referred_by, referrer_name, referrer_phone,
                         national_id_number, residence_card_number, doc_hashes,
-                        status, status_note, reviewed, approved_at, email, doc_check)
+                        status, status_note, reviewed, approved_at, email, doc_check,
+                        vehicle_type, vehicle_plate, driving_licence_path, vehicle_registration_path,
+                        vehicle_photo_path)
   values (uid, left(trim(p_name), 80), account_phone(), p_national_id_front_path, p_national_id_back_path,
           p_residence_card_path, p_residence_card_back_path, p_selfie_path, p_signature_path,
           'أنا ' || left(trim(p_name), 80) || ' ' || courier_pledge(),
           ref.id, ref.name, ref.phone, nid, rid, hashes,
           st, '', false, case when st = 'active' then now() end, account_email(),
-          coalesce(p_doc_check, '{}'))
+          coalesce(p_doc_check, '{}'),
+          vt, case when vt = 'car' then plate end,
+          case when vt = 'car' then p_driving_licence_path end,
+          case when vt = 'car' then p_vehicle_registration_path end,
+          case when vt = 'car' then p_vehicle_photo_path end)
   on conflict (id) do update set name = excluded.name, doc_check = excluded.doc_check,
+    vehicle_type = excluded.vehicle_type, vehicle_plate = excluded.vehicle_plate,
+    driving_licence_path = excluded.driving_licence_path,
+    vehicle_registration_path = excluded.vehicle_registration_path,
+    vehicle_photo_path = excluded.vehicle_photo_path,
     national_id_front_path = excluded.national_id_front_path,
     national_id_back_path = excluded.national_id_back_path,
     residence_card_path = excluded.residence_card_path,
@@ -655,7 +721,8 @@ begin
       select c.id, distance_km(c.lat, c.lng, o.merchant_lat, o.merchant_lng) as km
       from couriers c, hex_offset_km(o.merchant_lat, o.merchant_lng, c.lat, c.lng) h
       where c.status = 'active' and c.online and c.active_order_id is null
-        and c.balance >= s.commission_per_order
+        and c.vehicle_type = o.vehicle_type
+        and c.balance >= s.commission_per_order * o.order_count
         and c.last_seen_at > now() - interval '3 minutes'
         and c.lat is not null
         and not (c.id = any (o.offered_to))
@@ -663,10 +730,11 @@ begin
         and hex_ring(h.x, h.y) = r
     ), ins as (
       insert into offers (order_id, courier_id, expires_at, distance_to_merchant_km, merchant_name,
-                          merchant_lat, merchant_lng, zone_name, items_price, delivery_fee)
+                          merchant_lat, merchant_lng, zone_name, items_price, delivery_fee,
+                          vehicle_type, order_count)
       select o.id, chosen.id, now() + make_interval(secs => s.offer_timeout_sec),
              round(chosen.km::numeric, 1), o.merchant_name, o.merchant_lat, o.merchant_lng,
-             o.zone_name, o.items_price, o.delivery_fee
+             o.zone_name, o.items_price, o.delivery_fee, o.vehicle_type, o.order_count
       from chosen
       on conflict (order_id, courier_id) do nothing
       returning courier_id
@@ -705,20 +773,47 @@ end $$;
 -- p_total_price (preferred): what the customer pays in total, delivery fee
 -- included; the courier pays the shop that total minus the fee.
 -- p_items_price (older apps): the shop's price without the fee.
+-- p_vehicle_type: bike or car; a car costs settings.car_extra_fee more.
+-- p_order_count > 1: several orders in one trip. There is no area or
+-- customer phone then: the courier saves each customer's place on arrival
+-- (deliver_stop) and p_items_price is what he pays the shop for all of them.
 create or replace function create_order(p_zone_id uuid, p_customer_phone text, p_items_price int,
                                         p_customer_address text default '', p_notes text default '',
                                         p_receipt_photo_path text default null,
-                                        p_total_price int default null)
+                                        p_total_price int default null,
+                                        p_vehicle_type text default 'bike',
+                                        p_order_count int default 1)
 returns uuid language plpgsql security definer set search_path = public as $$
 declare uid uuid := require_role('merchant'); m merchants%rowtype; z zones%rowtype;
         km double precision; fee int; phone text; new_id uuid; items int := p_items_price;
+        vt text := coalesce(nullif(trim(p_vehicle_type), ''), 'bike'); cnt int := coalesce(p_order_count, 1);
 begin
   select * into m from merchants where id = uid;
   if m.status is distinct from 'active' then perform fail('الحساب غير مفعّل من الإدارة'); end if;
+  if vt not in ('bike', 'car') then perform fail('اختر دراجة أو سيارة'); end if;
+  if cnt < 1 or cnt > 10 then perform fail('عدد الطلبات من 1 إلى 10'); end if;
+  if p_receipt_photo_path is not null and not storage_path_ok(p_receipt_photo_path) then
+    perform fail('صورة الوصل غير صحيحة');
+  end if;
+
+  if cnt > 1 then
+    if items is null or items < 0 then perform fail('اكتب المبلغ الذي يدفعه لك المندوب'); end if;
+    insert into orders (merchant_id, merchant_name, merchant_phone, merchant_lat, merchant_lng,
+                        customer_phone, customer_address, zone_id, zone_name, zone_lat, zone_lng,
+                        distance_km, items_price, delivery_fee, receipt_photo_path, notes,
+                        vehicle_type, order_count)
+    values (uid, m.name, m.phone, m.lat, m.lng, '', left(coalesce(p_customer_address, ''), 300),
+            null, cnt || ' طلبات', m.lat, m.lng, 0, items, 0,
+            p_receipt_photo_path, left(coalesce(p_notes, ''), 500), vt, cnt)
+    returning id into new_id;
+    perform run_dispatch_round(new_id);
+    return new_id;
+  end if;
+
   select * into z from zones where id = p_zone_id and active;
   if not found then perform fail('المنطقة غير موجودة'); end if;
   km := distance_km(m.lat, m.lng, z.lat, z.lng);
-  fee := fee_for_distance(km);
+  fee := order_fee(km, vt);
   if fee is null then perform fail('المنطقة خارج نطاق التوصيل'); end if;
   phone := normalize_phone(p_customer_phone);
   if phone is null then perform fail('رقم الزبون غير صحيح'); end if;
@@ -729,16 +824,13 @@ begin
     items := p_total_price - fee;
   end if;
   if items is null or items < 0 then perform fail('سعر الطلب غير صحيح'); end if;
-  if p_receipt_photo_path is not null and not storage_path_ok(p_receipt_photo_path) then
-    perform fail('صورة الوصل غير صحيحة');
-  end if;
 
   insert into orders (merchant_id, merchant_name, merchant_phone, merchant_lat, merchant_lng,
                       customer_phone, customer_address, zone_id, zone_name, zone_lat, zone_lng,
-                      distance_km, items_price, delivery_fee, receipt_photo_path, notes)
+                      distance_km, items_price, delivery_fee, receipt_photo_path, notes, vehicle_type)
   values (uid, m.name, m.phone, m.lat, m.lng, phone, left(coalesce(p_customer_address, ''), 300),
           z.id, z.name, z.lat, z.lng, round(km::numeric, 1), items, fee,
-          p_receipt_photo_path, left(coalesce(p_notes, ''), 500))
+          p_receipt_photo_path, left(coalesce(p_notes, ''), 500), vt)
   returning id into new_id;
   perform run_dispatch_round(new_id);
   return new_id;
@@ -771,7 +863,11 @@ begin
   if f.status <> 'pending' or f.expires_at + interval '1 second' < now() then perform fail('انتهى وقت العرض'); end if;
   if c.status <> 'active' then perform fail('الحساب غير مفعّل من الإدارة'); end if;
   if c.active_order_id is not null then perform fail('لديك طلب قيد التوصيل'); end if;
-  if c.balance < s.commission_per_order then perform fail('رصيدك غير كافٍ، اشحن محفظتك'); end if;
+  if c.balance < s.commission_per_order * o.order_count then
+    perform fail(case when o.order_count > 1
+                      then 'رصيدك لا يكفي عمولة ' || o.order_count || ' طلبات، اشحن محفظتك'
+                      else 'رصيدك غير كافٍ، اشحن محفظتك' end);
+  end if;
 
   update orders set status = 'accepted', courier_id = uid, courier_name = c.name, courier_phone = c.phone,
     accepted_at = now(), round_expires_at = null, updated_at = now() where id = p_order;
@@ -803,6 +899,9 @@ language plpgsql security definer set search_path = public as $$
 declare uid uuid := require_role('courier'); s settings%rowtype; bal int;
 begin
   select * into s from settings where id = 1;
+  if exists (select 1 from orders where id = p_order and order_count > 1) then
+    perform fail('سلّم الطلبات واحداً واحداً من زر "سلّمت طلب زبون"');
+  end if;
   update orders set status = 'delivered', commission = s.commission_per_order, delivered_at = now(), updated_at = now()
   where id = p_order and courier_id = uid and status = 'picked_up';
   if not found then perform fail('لا يمكن تنفيذ هذه الخطوة الآن'); end if;
@@ -822,7 +921,7 @@ declare uid uuid := require_role('courier');
 begin
   if coalesce(trim(p_reason), '') = '' then perform fail('اكتب سبب الرفض'); end if;
   update orders set status = 'refused', refusal_reason = left(trim(p_reason), 300), refused_at = now(), updated_at = now()
-  where id = p_order and courier_id = uid and status = 'picked_up';
+  where id = p_order and courier_id = uid and status = 'picked_up' and order_count = 1;
   if not found then perform fail('لا يمكن تنفيذ هذه الخطوة الآن'); end if;
 end $$;
 
@@ -833,11 +932,123 @@ language plpgsql security definer set search_path = public as $$
 declare cid uuid;
 begin
   if auth.uid() is null then perform fail('يجب تسجيل الدخول'); end if;
-  update orders set status = 'returned', returned_at = now(), updated_at = now()
+  -- In a trip of several orders, the delivered ones stay delivered.
+  update orders set
+    status = case when exists (select 1 from jsonb_array_elements(stops) e where e->>'status' = 'delivered')
+                  then 'delivered' else 'returned' end,
+    stops = (select coalesce(jsonb_agg(case when e->>'status' = 'refused'
+                                            then e || '{"status": "returned"}' else e end order by i), '[]')
+             from jsonb_array_elements(stops) with ordinality t(e, i)),
+    returned_at = now(), updated_at = now()
   where id = p_order and status = 'refused' and (merchant_id = auth.uid() or is_admin())
   returning courier_id into cid;
   if not found then perform fail('لا يمكن تنفيذ هذه الخطوة الآن'); end if;
   update couriers set active_order_id = null where id = cid and active_order_id = p_order;
+end $$;
+
+-- ---- Several orders in one trip ----
+-- The courier is at a customer: save where (his GPS position, or an area he
+-- picks) and whether the customer took the order. When every order of the
+-- trip is handled, the trip ends; refused orders go back to the shop first.
+create or replace function finish_trip(p_order uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare o orders%rowtype; s settings%rowtype; refused int; delivered int; bal int;
+begin
+  select * into s from settings where id = 1;
+  select * into o from orders where id = p_order for update;
+  if o.status <> 'picked_up' or jsonb_array_length(o.stops) < o.order_count then return; end if;
+  select count(*) filter (where e->>'status' = 'refused'), count(*) filter (where e->>'status' = 'delivered')
+  into refused, delivered from jsonb_array_elements(o.stops) e;
+  if refused = 0 then
+    update orders set status = 'delivered', delivered_at = now(), updated_at = now() where id = p_order;
+    update couriers set active_order_id = null where id = o.courier_id and active_order_id = p_order
+    returning balance into bal;
+    if bal < s.commission_per_order then update couriers set online = false where id = o.courier_id; end if;
+  else
+    update orders set status = 'refused', refused_at = now(), updated_at = now(),
+      delivered_at = case when delivered > 0 then now() end,
+      refusal_reason = left(refused || ' من ' || o.order_count || ' رفضها الزبائن: '
+        || (select string_agg(e->>'reason', '، ' order by (e->>'n')::int)
+            from jsonb_array_elements(o.stops) e where e->>'status' = 'refused'), 300)
+    where id = p_order;
+  end if;
+end $$;
+
+create or replace function trip_stop_check(p_order uuid, uid uuid) returns orders
+language plpgsql security definer set search_path = public as $$
+declare o orders%rowtype;
+begin
+  select * into o from orders where id = p_order and courier_id = uid for update;
+  if o.id is null or o.status <> 'picked_up' or o.order_count < 2 then
+    perform fail('لا يمكن تنفيذ هذه الخطوة الآن');
+  end if;
+  if jsonb_array_length(o.stops) >= o.order_count then perform fail('سلّمت كل طلبات هذه الرحلة'); end if;
+  return o;
+end $$;
+
+-- Delivered to one customer of the trip. Place = p_zone_id when given,
+-- otherwise the courier's position. The commission is deducted now.
+-- Returns the new balance.
+create or replace function deliver_stop(p_order uuid, p_lat double precision default null,
+                                        p_lng double precision default null, p_zone_id uuid default null,
+                                        p_customer_phone text default null)
+returns int language plpgsql security definer set search_path = public as $$
+declare uid uuid := require_role('courier'); s settings%rowtype; o orders%rowtype; z zones%rowtype;
+        plat double precision := p_lat; plng double precision := p_lng; zname text; km double precision;
+        fee int; phone text; n int; bal int;
+begin
+  select * into s from settings where id = 1;
+  o := trip_stop_check(p_order, uid);
+  if p_zone_id is not null then
+    select * into z from zones where id = p_zone_id and active;
+    if not found then perform fail('المنطقة غير موجودة'); end if;
+    plat := z.lat; plng := z.lng; zname := z.name;
+  elsif plat is null or plng is null then
+    perform fail('حدد موقع الزبون أو اختر منطقته');
+  else
+    select name into zname from zones where active order by distance_km(lat, lng, plat, plng) limit 1;
+  end if;
+  km := distance_km(o.merchant_lat, o.merchant_lng, plat, plng);
+  fee := order_fee(km, o.vehicle_type);
+  if fee is null then perform fail('موقع الزبون خارج نطاق التوصيل، اختر منطقته من القائمة'); end if;
+  if coalesce(trim(p_customer_phone), '') <> '' then
+    phone := normalize_phone(p_customer_phone);
+    if phone is null then perform fail('رقم الزبون غير صحيح'); end if;
+  end if;
+  n := jsonb_array_length(o.stops) + 1;
+
+  update orders set
+    stops = stops || jsonb_build_array(jsonb_build_object(
+      'n', n, 'status', 'delivered', 'lat', plat, 'lng', plng, 'zone_name', coalesce(zname, ''),
+      'km', round(km::numeric, 1), 'fee', fee, 'commission', s.commission_per_order,
+      'phone', phone, 'at', now())),
+    delivery_fee = delivery_fee + fee, commission = coalesce(commission, 0) + s.commission_per_order,
+    updated_at = now()
+  where id = p_order;
+  update couriers set balance = balance - s.commission_per_order where id = uid returning balance into bal;
+  insert into wallet_transactions (courier_id, type, amount, balance_after, order_id, note)
+  values (uid, 'commission', -s.commission_per_order, bal, p_order, 'طلب ' || n || ' من ' || o.order_count);
+  perform finish_trip(p_order);
+  return bal;
+end $$;
+
+-- One customer of the trip refused: no commission; the order goes back to
+-- the shop with the others' refusals when the trip is over.
+create or replace function refuse_stop(p_order uuid, p_reason text, p_lat double precision default null,
+                                       p_lng double precision default null)
+returns void language plpgsql security definer set search_path = public as $$
+declare uid uuid := require_role('courier'); o orders%rowtype; n int;
+begin
+  if coalesce(trim(p_reason), '') = '' then perform fail('اكتب سبب الرفض'); end if;
+  o := trip_stop_check(p_order, uid);
+  n := jsonb_array_length(o.stops) + 1;
+  update orders set
+    stops = stops || jsonb_build_array(jsonb_build_object(
+      'n', n, 'status', 'refused', 'lat', p_lat, 'lng', p_lng, 'reason', left(trim(p_reason), 200),
+      'fee', 0, 'commission', 0, 'at', now())),
+    updated_at = now()
+  where id = p_order;
+  perform finish_trip(p_order);
 end $$;
 
 -- Merchant or admin cancels before pickup.
@@ -1130,6 +1341,16 @@ begin
   where id = p_id;
 end $$;
 
+-- Admin changes a courier's vehicle (bike or car); not during an order.
+create or replace function set_courier_vehicle(p_courier uuid, p_vehicle text) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  perform require_role('admin');
+  if p_vehicle not in ('bike', 'car') then perform fail('اختر دراجة أو سيارة'); end if;
+  update couriers set vehicle_type = p_vehicle where id = p_courier and active_order_id is null;
+  if not found then perform fail('لا يمكن التغيير والمندوب في طلب'); end if;
+end $$;
+
 -- Admin records a top-up after receiving the money (cash, Zain Cash, Qi Card).
 create or replace function top_up_wallet(p_courier uuid, p_amount int, p_method text, p_reference text default '')
 returns int language plpgsql security definer set search_path = public as $$
@@ -1186,12 +1407,13 @@ begin
     auto_approve = coalesce((p->>'auto_approve')::boolean, auto_approve),
     require_email = coalesce((p->>'require_email')::boolean, require_email),
     badge_courier_orders = coalesce((p->>'badge_courier_orders')::int, badge_courier_orders),
-    badge_merchant_orders = coalesce((p->>'badge_merchant_orders')::int, badge_merchant_orders)
+    badge_merchant_orders = coalesce((p->>'badge_merchant_orders')::int, badge_merchant_orders),
+    car_extra_fee = coalesce((p->>'car_extra_fee')::int, car_extra_fee)
   where id = 1;
   if exists (select 1 from settings where commission_per_order < 0 or min_top_up < 0 or offer_timeout_sec < 3
              or min_daily_online_hours < 0 or warnings_before_fine < 1 or fine_amount < 0
              or referral_points_per_invite < 0 or referral_points_threshold < 1 or referral_reward_amount < 0
-             or badge_courier_orders < 1 or badge_merchant_orders < 1
+             or badge_courier_orders < 1 or badge_merchant_orders < 1 or car_extra_fee < 0
              or dispatch_hex_km < 1 or dispatch_hex_km > 30 or dispatch_search_sec < 15) then
     perform fail('قيمة غير صحيحة في الإعدادات');
   end if;
@@ -1208,7 +1430,10 @@ declare r jsonb;
 begin
   perform require_role('admin');
   with t as (
-    select count(*) as trips, coalesce(sum(commission), 0) as commissions,
+    select coalesce(sum(case when order_count > 1
+                             then (select count(*) from jsonb_array_elements(stops) e where e->>'status' = 'delivered')
+                             else 1 end), 0) as trips,
+           coalesce(sum(commission), 0) as commissions,
            coalesce(sum(delivery_fee), 0) as delivery_fees
     from orders where status = 'delivered' and delivered_at >= p_from and delivered_at < p_to
   ), w as (
@@ -1452,6 +1677,8 @@ grant execute on all functions in schema public to authenticated;
 -- Internal functions are not callable from the apps.
 revoke execute on function run_dispatch_round(uuid) from public, anon, authenticated;
 revoke execute on function dispatch_tick() from public, anon, authenticated;
+revoke execute on function finish_trip(uuid) from public, anon, authenticated;
+revoke execute on function trip_stop_check(uuid, uuid) from public, anon, authenticated;
 revoke execute on function daily_activity_review(date) from public, anon, authenticated;
 revoke execute on function refresh_badges() from public, anon, authenticated;
 revoke execute on function make_admin(text) from public, anon, authenticated;

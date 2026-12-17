@@ -103,7 +103,9 @@ class _OfferCardState extends State<OfferCard> {
               children: [
                 Expanded(
                   child: Text(
-                    'طلب جديد من ${o.merchantName}',
+                    o.orderCount > 1
+                        ? '${o.orderCount} طلبات من ${o.merchantName}'
+                        : 'طلب جديد من ${o.merchantName}',
                     style: theme.textTheme.titleLarge,
                   ),
                 ),
@@ -125,10 +127,22 @@ class _OfferCardState extends State<OfferCard> {
             ),
             const SizedBox(height: 8),
             _row('المسافة إلى المحل', '${km.toStringAsFixed(1)} كم'),
-            _row('التوصيل إلى', o.zoneName),
-            _row('تدفع للمحل', formatIqd(o.itemsPrice)),
-            _row('تستلم من الزبون', formatIqd(o.itemsPrice + o.deliveryFee)),
-            _row('ربحك (أجرة التوصيل)', formatIqd(o.deliveryFee)),
+            if (o.vehicleType == 'car') _row('نوع الطلب', 'سيارة'),
+            if (o.orderCount > 1) ...[
+              _row('عدد الطلبات', '${o.orderCount} طلبات'),
+              _row('تدفع للمحل عن كلها', formatIqd(o.itemsPrice)),
+              const Padding(
+                padding: EdgeInsets.only(top: 4),
+                child: Text(
+                  'توصلها بالتدريج، وعند كل زبون تحفظ موقعه فتُحسب أجرتك حسب بعده عن المحل.',
+                ),
+              ),
+            ] else ...[
+              _row('التوصيل إلى', o.zoneName),
+              _row('تدفع للمحل', formatIqd(o.itemsPrice)),
+              _row('تستلم من الزبون', formatIqd(o.itemsPrice + o.deliveryFee)),
+              _row('ربحك (أجرة التوصيل)', formatIqd(o.deliveryFee)),
+            ],
             const SizedBox(height: 12),
             Row(
               children: [

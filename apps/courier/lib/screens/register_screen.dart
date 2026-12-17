@@ -8,7 +8,8 @@ import 'package:signature/signature.dart';
 
 import 'doc_checker.dart';
 
-/// Courier sign-up: name, national ID (both sides), residence card, selfie,
+/// Courier sign-up: name, bike or car (a car with its papers), national ID
+/// (both sides), residence card, selfie,
 /// then the pledge with a hand-drawn signature. [initial] pre-fills the form
 /// when the admin asked the courier to correct their information.
 class RegisterCourierScreen extends StatefulWidget {
@@ -36,6 +37,28 @@ class _RegisterCourierScreenState extends State<RegisterCourierScreen> {
     text: widget.initial?.residenceCardNumber,
   );
   final Map<String, Uint8List> _photos = {};
+
+  /// Bike or car; a car also needs its plate and three photos.
+  late String _vehicle = widget.initial?.vehicleType ?? 'bike';
+  late final _plate = TextEditingController(text: widget.initial?.vehiclePlate);
+  final Map<String, Uint8List> _carPhotos = {};
+  static const _carDocs = {
+    'drivingLicence': 'إجازة السوق',
+    'vehicleRegistration': 'سنوية السيارة',
+    'vehiclePhoto': 'صورة السيارة ويظهر فيها رقم اللوحة',
+  };
+
+  Future<void> _takeCarPhoto(String key) async {
+    final x = await ImagePicker().pickImage(
+      source: ImageSource.camera,
+      imageQuality: 85,
+      maxWidth: 2000,
+      preferredCameraDevice: CameraDevice.rear,
+    );
+    if (x == null) return;
+    final bytes = await x.readAsBytes();
+    setState(() => _carPhotos[key] = bytes);
+  }
 
   // Smart check results.
   final Map<String, CardCheck> _cardChecks = {};
@@ -206,6 +229,12 @@ class _RegisterCourierScreenState extends State<RegisterCourierScreen> {
       for (final e in _photos.entries) {
         paths[e.key] = await uploadImage(e.value, e.key);
       }
+      final carPaths = <String, String>{};
+      if (_vehicle == 'car') {
+        for (final e in _carPhotos.entries) {
+          carPaths[e.key] = await uploadImage(e.value, e.key);
+        }
+      }
       final signaturePath = await uploadImage(
         signature,
         'signature',
@@ -236,6 +265,11 @@ class _RegisterCourierScreenState extends State<RegisterCourierScreen> {
         'p_residence_card_number': _residenceCard.text.trim(),
         'p_doc_hashes': hashes,
         'p_doc_check': _docCheck,
+        'p_vehicle_type': _vehicle,
+        'p_vehicle_plate': _plate.text.trim(),
+        'p_driving_licence_path': carPaths['drivingLicence'],
+        'p_vehicle_registration_path': carPaths['vehicleRegistration'],
+        'p_vehicle_photo_path': carPaths['vehiclePhoto'],
       });
     });
   }
@@ -245,6 +279,12 @@ class _RegisterCourierScreenState extends State<RegisterCourierScreen> {
     if (_step == 0 &&
         _name.text.trim().split(' ').where((p) => p.isNotEmpty).length < 3) {
       return _snack('اكتب الاسم الثلاثي');
+    }
+    if (_step == 0 && _vehicle == 'car') {
+      if (_plate.text.trim().isEmpty) return _snack('اكتب رقم لوحة السيارة');
+      if (_carDocs.keys.any((k) => _carPhotos[k] == null)) {
+        return _snack('صوّر إجازة السوق والسنوية والسيارة');
+      }
     }
     if (_step == 1) {
       if (_nationalId.text.trim().length != 12) {
@@ -331,6 +371,71 @@ class _RegisterCourierScreenState extends State<RegisterCourierScreen> {
                     prefixIcon: Icon(Icons.group_add),
                   ),
                 ),
+                const SizedBox(height: 16),
+                const Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: Text('تعمل بـ:'),
+                ),
+                const SizedBox(height: 8),
+                SizedBox(
+                  width: double.infinity,
+                  child: SegmentedButton<String>(
+                    segments: const [
+                      ButtonSegment(
+                        value: 'bike',
+                        icon: Icon(Icons.two_wheeler),
+                        label: Text('دراجة'),
+                      ),
+                      ButtonSegment(
+                        value: 'car',
+                        icon: Icon(Icons.directions_car),
+                        label: Text('سيارة'),
+                      ),
+                    ],
+                    selected: {_vehicle},
+                    onSelectionChanged: (v) =>
+                        setState(() => _vehicle = v.first),
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  _vehicle == 'car'
+                      ? 'تصلك طلبات السيارة فقط، وأجرتها أعلى من الدراجة.'
+                      : 'تصلك طلبات الدراجة فقط.',
+                ),
+                if (_vehicle == 'car') ...[
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: _plate,
+                    maxLength: 30,
+                    decoration: const InputDecoration(
+                      labelText: 'رقم لوحة السيارة',
+                      hintText: 'مثال: نجف 12345',
+                      prefixIcon: Icon(Icons.pin),
+                    ),
+                  ),
+                  for (final e in _carDocs.entries)
+                    Card(
+                      child: ListTile(
+                        leading: _carPhotos[e.key] == null
+                            ? const Icon(Icons.photo_camera)
+                            : Image.memory(
+                                _carPhotos[e.key]!,
+                                width: 56,
+                                height: 56,
+                                fit: BoxFit.cover,
+                              ),
+                        title: Text(e.value),
+                        trailing: _carPhotos[e.key] == null
+                            ? const Icon(Icons.chevron_left)
+                            : const Icon(
+                                Icons.check_circle,
+                                color: Colors.green,
+                              ),
+                        onTap: () => _takeCarPhoto(e.key),
+                      ),
+                    ),
+                ],
               ],
             ),
           ),

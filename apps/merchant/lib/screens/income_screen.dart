@@ -121,7 +121,7 @@ class _IncomeScreenState extends State<IncomeScreen> {
                 ),
               for (final o in ofDay)
                 ListTile(
-                  title: Text('${o.zoneName} • ${o.customerPhone}'),
+                  title: Text(o.customerLabel),
                   subtitle: Text(
                     '${orderStatusLabel(o.status)} • ${formatDateTime(o.createdAt)}'
                     '${o.courierName == null ? '' : ' • ${o.courierName}'}',

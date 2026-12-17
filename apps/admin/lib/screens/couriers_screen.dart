@@ -386,6 +386,25 @@ class CourierDetailScreen extends StatelessWidget {
                         avatar: const Icon(Icons.email, size: 18),
                         label: Text(c.email ?? 'لم يضف بريداً'),
                       ),
+                      ActionChip(
+                        avatar: Icon(
+                          c.isCar ? Icons.directions_car : Icons.two_wheeler,
+                          size: 18,
+                        ),
+                        label: Text(
+                          '${c.vehicleLabel}${c.vehiclePlate != null ? ' • ${c.vehiclePlate}' : ''} (تغيير)',
+                        ),
+                        onPressed: () => runWithFeedback(
+                          context,
+                          () => api.rpc('set_courier_vehicle', {
+                            'p_courier': c.id,
+                            'p_vehicle': c.isCar ? 'bike' : 'car',
+                          }),
+                          success: c.isCar
+                              ? 'أصبح مندوب دراجة'
+                              : 'أصبح مندوب سيارة',
+                        ),
+                      ),
                       Chip(label: Text('الرصيد: ${formatIqd(c.balance)}')),
                       Chip(label: Text(c.online ? 'متصل' : 'غير متصل')),
                       Chip(label: Text('إنذارات الأسبوع: ${c.weeklyWarnings}')),
@@ -529,6 +548,12 @@ class CourierDetailScreen extends StatelessWidget {
                       _Doc('بطاقة السكن (وجه)', c.residenceCardPath),
                       if (c.residenceCardBackPath != null)
                         _Doc('بطاقة السكن (ظهر)', c.residenceCardBackPath),
+                      if (c.drivingLicencePath != null)
+                        _Doc('إجازة السوق', c.drivingLicencePath),
+                      if (c.vehicleRegistrationPath != null)
+                        _Doc('سنوية السيارة', c.vehicleRegistrationPath),
+                      if (c.vehiclePhotoPath != null)
+                        _Doc('صورة السيارة', c.vehiclePhotoPath),
                     ],
                   ),
                   const SizedBox(height: 24),
@@ -567,7 +592,9 @@ class CourierDetailScreen extends StatelessWidget {
                           for (final o in orders.take(30))
                             ListTile(
                               dense: true,
-                              title: Text('${o.merchantName} ← ${o.zoneName}'),
+                              title: Text(
+                                '${o.merchantName} ← ${o.customerLabel}',
+                              ),
                               subtitle: Text(
                                 '${orderStatusLabel(o.status)} • ${formatDateTime(o.createdAt)}',
                               ),

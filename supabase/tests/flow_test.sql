@@ -405,4 +405,64 @@ select pg_temp.check(
 select pg_temp.as_user(:M);
 select pg_temp.expect_error($$select finance_summary(now() - interval '1 day', now())$$, 'صلاحية');
 
+-- ---- Bike or car, and several orders in one trip ----
+select pg_temp.as_user(:A);
+select top_up_wallet(:C1, 10000, 'cash'); select top_up_wallet(:C2, 10000, 'cash');
+select set_courier_vehicle(:C1, 'car');
+select update_settings('{"car_extra_fee": 1000}');
+select pg_temp.as_user(:C1); select courier_heartbeat(true, 33.316, 44.367);
+select pg_temp.as_user(:C2); select courier_heartbeat(true, 33.320, 44.370);
+select pg_temp.as_user(:M);
+select pg_temp.expect_error($$select create_order('00000000-0000-0000-0000-0000000000f1', '07711111111', 0, p_vehicle_type => 'truck')$$, 'دراجة أو سيارة');
+select create_order('00000000-0000-0000-0000-0000000000f1', '07755555555', 0, p_total_price => 13000, p_vehicle_type => 'car') as o5 \gset
+select pg_temp.check((select delivery_fee = 3000 and items_price = 10000 and vehicle_type = 'car' from orders where id = :'o5'),
+  'car fee = bike fee + 1000');
+select pg_temp.check(exists (select 1 from offers where order_id = :'o5' and courier_id = :C1)
+  and not exists (select 1 from offers f join couriers c on c.id = f.courier_id where f.order_id = :'o5' and c.vehicle_type <> 'car'),
+  'car order offered to car couriers only');
+select pg_temp.check((select vehicle_type from offers where order_id = :'o5' and courier_id = :C1) = 'car', 'offer shows car');
+select pg_temp.as_user(:C1); select accept_offer(:'o5'); select mark_picked_up(:'o5'); select mark_delivered(:'o5');
+select pg_temp.as_user(:A);
+select pg_temp.expect_error($$select set_courier_vehicle('00000000-0000-0000-0000-0000000000c1', 'boat')$$, 'دراجة أو سيارة');
+
+-- Three orders in one bike trip: the car courier C1 is not offered it.
+select pg_temp.as_user(:M);
+select pg_temp.expect_error($$select create_order(null, null, 1000, p_order_count => 11)$$, 'من 1 إلى 10');
+select create_order(null, null, 20000, p_order_count => 3, p_notes => '3 وجبات') as o6 \gset
+select pg_temp.check((select order_count = 3 and delivery_fee = 0 and customer_phone = '' from orders where id = :'o6'), 'trip created');
+select pg_temp.check(exists (select 1 from offers where order_id = :'o6' and courier_id = :C2)
+  and not exists (select 1 from offers where order_id = :'o6' and courier_id = :C1), 'bike trip not offered to the car');
+select pg_temp.as_user(:C2);
+select pg_temp.check((select order_count from offers where order_id = :'o6' and courier_id = :C2) = 3, 'offer shows 3 orders');
+select accept_offer(:'o6');
+select balance as b2 from couriers where id = :C2 \gset
+select pg_temp.expect_error(format('select deliver_stop(%L, 33.3152, 44.3366)', :'o6'), 'لا يمكن');
+select mark_picked_up(:'o6');
+select pg_temp.expect_error(format('select mark_delivered(%L)', :'o6'), 'واحداً واحداً');
+select pg_temp.expect_error(format('select deliver_stop(%L)', :'o6'), 'حدد موقع');
+-- 1st customer: GPS position near المنصور (~2.7 km -> 2000).
+select pg_temp.check(deliver_stop(:'o6', 33.3152, 44.3366, p_customer_phone => '07766666666') = :b2 - 250, 'stop 1 commission');
+select refuse_stop(:'o6', 'لا يرد');
+select pg_temp.check((select status from orders where id = :'o6') = 'picked_up', 'trip goes on after a refusal');
+select pg_temp.check(deliver_stop(:'o6', p_zone_id => '00000000-0000-0000-0000-0000000000f1') = :b2 - 500, 'stop 3 by area');
+select pg_temp.expect_error(format('select deliver_stop(%L, 33.3152, 44.3366)', :'o6'), 'لا يمكن');
+select pg_temp.check((select status = 'refused' and delivery_fee = 4000 and commission = 500
+  and jsonb_array_length(stops) = 3 and stops->0->>'zone_name' = 'المنصور' and stops->0->>'phone' = '+9647766666666'
+  from orders where id = :'o6'), 'trip ends refused with 2 delivered');
+select pg_temp.check((select active_order_id from couriers where id = :C2) = :'o6', 'courier must bring the refused order back');
+select pg_temp.as_user(:M); select confirm_return(:'o6');
+select pg_temp.check((select status = 'delivered' and returned_at is not null and stops->1->>'status' = 'returned'
+  from orders where id = :'o6'), 'delivered ones stay delivered after the return');
+select pg_temp.check((select active_order_id from couriers where id = :C2) is null, 'c2 free after the trip');
+
+-- A trip with every customer taking the order ends by itself.
+select create_order(null, null, 5000, p_order_count => 2) as o7 \gset
+select pg_temp.as_user(:C2); select accept_offer(:'o7'); select mark_picked_up(:'o7');
+select deliver_stop(:'o7', 33.3152, 44.3366); select deliver_stop(:'o7', 33.3152, 44.3366);
+select pg_temp.check((select status = 'delivered' and commission = 500 from orders where id = :'o7'), 'full trip delivered');
+select pg_temp.check((select active_order_id is null and balance = :b2 - 1000 from couriers where id = :C2), 'c2 paid 4 commissions');
+select pg_temp.as_user(:A);
+select finance_summary(now() - interval '1 day', now() + interval '1 day') as fs2 \gset
+select pg_temp.check((:'fs2'::jsonb->>'trips')::int = (:'fs'::jsonb->>'trips')::int + 5, 'finance counts each delivered customer');
+
 \echo 'ALL DATABASE TESTS PASSED'

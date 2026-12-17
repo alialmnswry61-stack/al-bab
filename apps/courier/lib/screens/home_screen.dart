@@ -285,7 +285,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           Device.notify(
             2,
             'طلب جديد من ${o.merchantName}',
-            'إلى ${o.zoneName} • أجرة التوصيل ${formatIqd(o.deliveryFee)}. افتح التطبيق بسرعة للقبول',
+            o.orderCount > 1
+                ? '${o.orderCount} طلبات توصلها بالتدريج. افتح التطبيق بسرعة للقبول'
+                : 'إلى ${o.zoneName} • أجرة التوصيل ${formatIqd(o.deliveryFee)}. افتح التطبيق بسرعة للقبول',
             urgent: true,
           );
         }

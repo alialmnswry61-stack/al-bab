@@ -41,7 +41,7 @@ class OrderListScreen extends StatelessWidget {
               ),
               for (final o in orders)
                 ExpansionTile(
-                  title: Text('${o.merchantName} ← ${o.zoneName}'),
+                  title: Text('${o.merchantName} ← ${o.customerLabel}'),
                   subtitle: Text(
                     '${orderStatusLabel(o.status)} • ${formatDateTime(o.createdAt)}',
                   ),
@@ -49,7 +49,22 @@ class OrderListScreen extends StatelessWidget {
                   childrenPadding: const EdgeInsets.symmetric(horizontal: 16),
                   expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    _row('رقم الزبون', o.customerPhone),
+                    _row('نوع المندوب', o.vehicleLabel),
+                    if (o.isTrip) ...[
+                      _row('عدد الطلبات', '${o.orderCount}'),
+                      for (final st in o.stops)
+                        _row(
+                          'الزبون ${st.n}',
+                          [
+                            st.statusLabel,
+                            if (st.zoneName.isNotEmpty) st.zoneName,
+                            if (st.phone != null) st.phone!,
+                            if (st.delivered) formatIqd(st.fee),
+                            if (st.reason != null) st.reason!,
+                          ].join(' • '),
+                        ),
+                    ] else
+                      _row('رقم الزبون', o.customerPhone),
                     if (o.customerAddress.isNotEmpty)
                       _row('العنوان', o.customerAddress),
                     _row('السعر الكامل', formatIqd(o.totalForCustomer)),

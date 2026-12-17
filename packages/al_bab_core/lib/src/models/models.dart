@@ -132,7 +132,23 @@ class Courier {
       photoPath = r['photo_path'],
       pendingPhotoPath = r['pending_photo_path'],
       pendingPhotoAt = _ts(r['pending_photo_at']),
-      featured = r['featured'] == true;
+      featured = r['featured'] == true,
+      vehicleType = r['vehicle_type'] ?? 'bike',
+      vehiclePlate = r['vehicle_plate'],
+      drivingLicencePath = r['driving_licence_path'],
+      vehicleRegistrationPath = r['vehicle_registration_path'],
+      vehiclePhotoPath = r['vehicle_photo_path'];
+
+  /// bike or car.
+  final String vehicleType;
+  bool get isCar => vehicleType == 'car';
+  String get vehicleLabel => vehicleLabelOf(vehicleType);
+
+  /// A car's papers (null for a bike).
+  final String? vehiclePlate,
+      drivingLicencePath,
+      vehicleRegistrationPath,
+      vehiclePhotoPath;
 
   /// A new live photo waiting for the admin's approval.
   final String? pendingPhotoPath;
@@ -185,6 +201,41 @@ class Courier {
       signaturePath;
 }
 
+/// Arabic name of a vehicle type (bike or car).
+String vehicleLabelOf(String v) => v == 'car' ? 'سيارة' : 'دراجة';
+
+/// One customer of a trip with several orders.
+class TripStop {
+  TripStop.fromRow(DbRow r)
+    : n = _int(r['n']),
+      status = r['status'] ?? '',
+      location = LatLngPoint.of(r),
+      zoneName = r['zone_name'] ?? '',
+      km = (r['km'] as num?)?.toDouble(),
+      fee = _int(r['fee']),
+      phone = r['phone'],
+      reason = r['reason'],
+      at = _ts(r['at']);
+
+  final int n, fee;
+
+  /// delivered, refused (on the way back to the shop) or returned.
+  final String status;
+  final LatLngPoint? location;
+  final String zoneName;
+  final double? km;
+  final String? phone, reason;
+  final DateTime? at;
+
+  bool get delivered => status == 'delivered';
+  String get statusLabel => switch (status) {
+    'delivered' => 'تم التسليم',
+    'refused' => 'رفضه الزبون',
+    'returned' => 'أُرجع للمحل',
+    _ => status,
+  };
+}
+
 enum OrderStatus {
   searching,
   no_courier,
@@ -231,7 +282,31 @@ class DeliveryOrder {
       courierName = r['courier_name'],
       courierPhone = r['courier_phone'],
       refusalReason = r['refusal_reason'],
+      vehicleType = r['vehicle_type'] ?? 'bike',
+      orderCount = _int(r['order_count'] ?? 1),
+      stops = [
+        for (final s in (r['stops'] as List?) ?? const [])
+          TripStop.fromRow(Map<String, dynamic>.from(s as Map)),
+      ],
       createdAt = _ts(r['created_at']);
+
+  /// bike or car, chosen by the shop.
+  final String vehicleType;
+  String get vehicleLabel => vehicleLabelOf(vehicleType);
+
+  /// How many orders the courier takes in this trip (1 = a normal order).
+  final int orderCount;
+  bool get isTrip => orderCount > 1;
+
+  /// Customers of the trip handled so far, in order.
+  final List<TripStop> stops;
+  int get stopsLeft => orderCount - stops.length;
+  int get deliveredCount => stops.where((s) => s.delivered).length;
+
+  /// Short line for order lists: area and phone, or the trip's size.
+  String get customerLabel => isTrip
+      ? '$orderCount طلبات • $vehicleLabel'
+      : '$zoneName • $customerPhone${vehicleType == 'car' ? ' • سيارة' : ''}';
 
   final String id,
       merchantId,
@@ -276,7 +351,12 @@ class Offer {
       deliveryFee = _int(r['delivery_fee']),
       distanceToMerchantKm =
           (r['distance_to_merchant_km'] as num?)?.toDouble() ?? 0,
+      vehicleType = r['vehicle_type'] ?? 'bike',
+      orderCount = _int(r['order_count'] ?? 1),
       expiresAt = _ts(r['expires_at']) ?? DateTime.now();
+
+  final String vehicleType;
+  final int orderCount;
 
   final String id, orderId, status, merchantName, zoneName;
   final LatLngPoint? merchantLocation;
@@ -353,6 +433,7 @@ class AppSettings {
       qiCardNumber = r?['qi_card_number'] ?? '07808799567',
       autoApprove = r?['auto_approve'] != false,
       requireEmail = r?['require_email'] == true,
+      carExtraFee = (r?['car_extra_fee'] as num?)?.toInt() ?? 1000,
       feeBands =
           ((r?['fee_bands'] as List?) ??
                   const [
@@ -391,6 +472,9 @@ class AppSettings {
   /// Every account must add a verified email before using the app.
   final bool requireEmail;
 
+  /// A car order costs this much more than the same bike order.
+  final int carExtraFee;
+
   /// Numbers couriers send top-up money to.
   final String zainCashNumber, qiCardNumber;
   final List<({double maxKm, int fee})> feeBands;
@@ -402,6 +486,12 @@ class AppSettings {
       if (km <= b.maxKm) return b.fee;
     }
     return null;
+  }
+
+  /// Fee of one delivery with a bike or a car (same rule as order_fee).
+  int? feeForVehicle(double km, String vehicle) {
+    final f = feeFor(km);
+    return f == null ? null : f + (vehicle == 'car' ? carExtraFee : 0);
   }
 }
 
