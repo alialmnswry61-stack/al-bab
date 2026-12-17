@@ -86,6 +86,7 @@ class _CourierList extends StatelessWidget {
                 ],
               ),
               subtitle: Text(
+                '${vehicleEmoji[c.vehicleType] ?? ''} ${vehicleLabel(c.vehicleType)} • '
                 '${c.phone} • إنذارات الأسبوع: ${c.weeklyWarnings}'
                 '${c.referrerName == null ? '' : ' • مدعو من ${c.referrerName}'}',
                 textDirection: TextDirection.rtl,
@@ -365,6 +366,19 @@ class CourierDetailScreen extends StatelessWidget {
                     runSpacing: 8,
                     children: [
                       Chip(label: Text(accountStatusLabel(c.status))),
+                      ActionChip(
+                        avatar: Text(vehicleEmoji[c.vehicleType] ?? '🚘'),
+                        label: Text(
+                          [
+                            vehicleLabel(c.vehicleType),
+                            if (c.vehiclePlate != null)
+                              'لوحة ${c.vehiclePlate}',
+                            if (c.vehicleCapacity != null) c.vehicleCapacity!,
+                          ].join(' • '),
+                        ),
+                        tooltip: 'تغيير نوع العجلة',
+                        onPressed: () => _changeVehicle(context, c),
+                      ),
                       if (!c.reviewed)
                         const Chip(
                           avatar: Icon(Icons.fiber_new, size: 18),
@@ -529,6 +543,12 @@ class CourierDetailScreen extends StatelessWidget {
                       _Doc('بطاقة السكن (وجه)', c.residenceCardPath),
                       if (c.residenceCardBackPath != null)
                         _Doc('بطاقة السكن (ظهر)', c.residenceCardBackPath),
+                      if (c.drivingLicencePath != null)
+                        _Doc('إجازة السوق', c.drivingLicencePath),
+                      if (c.vehicleRegistrationPath != null)
+                        _Doc('سنوية العجلة', c.vehicleRegistrationPath),
+                      if (c.vehiclePhotoPath != null)
+                        _Doc('صورة العجلة واللوحة', c.vehiclePhotoPath),
                     ],
                   ),
                   const SizedBox(height: 24),
@@ -614,6 +634,36 @@ class CourierDetailScreen extends StatelessWidget {
 }
 
 /// What the smart checker on the courier's phone found at signup.
+/// Admin moves a courier to another vehicle type.
+Future<void> _changeVehicle(BuildContext context, Courier c) async {
+  final code = await showDialog<String>(
+    context: context,
+    builder: (ctx) => SimpleDialog(
+      title: const Text('نوع عجلة المندوب'),
+      children: [
+        for (final v in const ['bike', 'car', 'stuta', 'kia'])
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(ctx, v),
+            child: Text(
+              '${vehicleEmoji[v]} ${vehicleLabel(v)}'
+              '${v == c.vehicleType ? '  (الحالي)' : ''}',
+              style: const TextStyle(fontSize: 18),
+            ),
+          ),
+      ],
+    ),
+  );
+  if (code == null || code == c.vehicleType || !context.mounted) return;
+  await runWithFeedback(
+    context,
+    () => AlBabApi.instance.rpc('set_courier_vehicle', {
+      'p_courier': c.id,
+      'p_vehicle': code,
+    }),
+    success: 'تم تغيير نوع العجلة',
+  );
+}
+
 class _SmartCheck extends StatelessWidget {
   const _SmartCheck(this.check);
   final Map<String, dynamic> check;

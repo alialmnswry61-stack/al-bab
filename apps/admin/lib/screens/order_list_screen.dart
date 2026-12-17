@@ -41,7 +41,11 @@ class OrderListScreen extends StatelessWidget {
               ),
               for (final o in orders)
                 ExpansionTile(
-                  title: Text('${o.merchantName} ← ${o.zoneName}'),
+                  title: Text(
+                    o.isPersonal
+                        ? '${vehicleEmoji[o.vehicleType] ?? ''} شخصي: ${o.merchantName} • ${o.pickupName} ← ${o.zoneName}'
+                        : '${o.merchantName} ← ${o.zoneName}',
+                  ),
                   subtitle: Text(
                     '${orderStatusLabel(o.status)} • ${formatDateTime(o.createdAt)}',
                   ),

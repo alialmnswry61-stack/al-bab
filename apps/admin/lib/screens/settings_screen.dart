@@ -33,11 +33,7 @@ class _SettingsForm extends StatefulWidget {
 
 class _SettingsFormState extends State<_SettingsForm> {
   late final _fields = <String, (String, TextEditingController)>{
-    'commission_per_order': (
-      'عمولة كل طلب (دينار)',
-      _c(widget.settings.commissionPerOrder),
-    ),
-    'min_top_up': ('أقل مبلغ شحن (دينار)', _c(widget.settings.minTopUp)),
+    // Commission and smallest top-up are set per vehicle (page العجلات).
     'offer_timeout_sec': (
       'مهلة قبول الطلب (ثانية)',
       _c(widget.settings.offerTimeoutSec),

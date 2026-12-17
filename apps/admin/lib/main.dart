@@ -11,6 +11,7 @@ import 'screens/messages_screen.dart';
 import 'screens/orders_screen.dart';
 import 'screens/settings_screen.dart';
 import 'screens/topups_screen.dart';
+import 'screens/vehicles_screen.dart';
 import 'screens/zones_screen.dart';
 
 Future<void> main() async {
@@ -120,6 +121,7 @@ class _AdminShellState extends State<AdminShell> {
     (Icons.add_card, 'الشحن', TopUpsScreen()),
     (Icons.account_balance, 'المالية', FinanceScreen()),
     (Icons.map, 'المناطق', ZonesScreen()),
+    (Icons.local_shipping, 'العجلات والأسعار', VehiclesScreen()),
     (Icons.settings, 'الإعدادات', SettingsScreen()),
   ];
 

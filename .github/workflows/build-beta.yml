@@ -1,0 +1,96 @@
+# EXPERIMENTAL "personal courier" apps (branch claude/project-thread-kojkj8).
+# Same apps, but with their own app IDs (iq.qwk.*.beta) and the name
+# "QWK تجريبي", so they install next to the store apps, and connected to the
+# separate Supabase project qwk-beta. Publishes a prerelease tagged beta-N.
+# It never builds store bundles and never touches the main apps.
+name: Build beta apps
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/project-thread-kojkj8]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-beta
+  cancel-in-progress: true
+
+env:
+  # The qwk-beta Supabase project (public address and publishable key).
+  BETA_SUPABASE_URL: "https://ytchittuunoumqfkvuex.supabase.co"
+  BETA_SUPABASE_KEY: ""
+
+jobs:
+  database-tests:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: public.ecr.aws/docker/library/postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGHOST: localhost
+      PGUSER: postgres
+      PGPASSWORD: postgres
+    steps:
+      - uses: actions/checkout@v5
+      - name: Run database tests
+        run: supabase/tests/run.sh
+
+  build:
+    needs: database-tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      QWK_BETA: "true"
+    steps:
+      - name: Check the beta Supabase project is set
+        id: cfg
+        run: |
+          if [ -z "$BETA_SUPABASE_URL" ] || [ -z "$BETA_SUPABASE_KEY" ]; then
+            echo "::notice::BETA_SUPABASE_URL/KEY not set yet in build-beta.yml; skipping the build."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v5
+        if: steps.cfg.outputs.ready == 'true'
+
+      - uses: actions/setup-java@v5
+        if: steps.cfg.outputs.ready == 'true'
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: subosito/flutter-action@v2
+        if: steps.cfg.outputs.ready == 'true'
+        with:
+          flutter-version: 3.50.3
+          channel: stable
+          cache: true
+
+      - name: Build beta APKs
+        if: steps.cfg.outputs.ready == 'true'
+        run: |
+          args="--release --build-number=${{ github.run_number }} --build-name=0.9.${{ github.run_number }}
+                --dart-define=SUPABASE_URL=$BETA_SUPABASE_URL --dart-define=SUPABASE_KEY=$BETA_SUPABASE_KEY"
+          mkdir -p out
+          for app in merchant courier admin; do
+            (cd apps/$app && flutter build apk $args)
+            cp apps/$app/build/app/outputs/flutter-apk/app-release.apk out/qwk-beta-$app.apk
+          done
+
+      - name: Publish beta release
+        if: steps.cfg.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="beta-${{ github.run_number }}"
+          gh release create "$tag" out/* --prerelease --target "${{ github.sha }}" \
+            --title "النسخة التجريبية (مندوب شخصي) ${{ github.run_number }}" \
+            --notes "نسخة تجريبية منفصلة تنزل بجانب تطبيقات QWK الأصلية ولا تؤثر عليها. qwk-beta-merchant.apk: المحلات والحساب الشخصي. qwk-beta-courier.apk: المندوب مع نوع العجلة. qwk-beta-admin.apk: الإدارة التجريبية."
