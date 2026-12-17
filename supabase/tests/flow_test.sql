@@ -405,4 +405,66 @@ select pg_temp.check(
 select pg_temp.as_user(:M);
 select pg_temp.expect_error($$select finance_summary(now() - interval '1 day', now())$$, 'صلاحية');
 
+-- ---- Personal courier: vehicles, personal accounts, personal requests ----
+insert into auth.users (id, phone) values
+  ('00000000-0000-0000-0000-0000000000a1', '9647700000091'),
+  ('00000000-0000-0000-0000-0000000000a2', '9647700000092');
+insert into zones (id, name, lat, lng) values ('00000000-0000-0000-0000-0000000000f2', 'الكرادة', 33.3100, 44.4200);
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000a1');
+-- A Kia needs its papers and plate.
+select pg_temp.expect_error($$select register_courier('سائق كيا', '00000000-0000-0000-0000-0000000000a1/a', '00000000-0000-0000-0000-0000000000a1/b', '00000000-0000-0000-0000-0000000000a1/r', '00000000-0000-0000-0000-0000000000a1/s', '00000000-0000-0000-0000-0000000000a1/sig', true,
+  p_residence_card_back_path => '00000000-0000-0000-0000-0000000000a1/rb', p_national_id_number => '000000000091', p_residence_card_number => 'R0091',
+  p_vehicle_type => 'kia')$$, 'إجازة السوق');
+select register_courier('سائق كيا', '00000000-0000-0000-0000-0000000000a1/a', '00000000-0000-0000-0000-0000000000a1/b',
+  '00000000-0000-0000-0000-0000000000a1/r', '00000000-0000-0000-0000-0000000000a1/s', '00000000-0000-0000-0000-0000000000a1/sig', true,
+  p_residence_card_back_path => '00000000-0000-0000-0000-0000000000a1/rb', p_national_id_number => '000000000091',
+  p_residence_card_number => 'R0091', p_vehicle_type => 'kia', p_vehicle_plate => 'نجف 12345', p_vehicle_capacity => '5 طن',
+  p_driving_licence_path => '00000000-0000-0000-0000-0000000000a1/dl', p_vehicle_registration_path => '00000000-0000-0000-0000-0000000000a1/reg',
+  p_vehicle_photo_path => '00000000-0000-0000-0000-0000000000a1/veh');
+select pg_temp.check((select vehicle_type = 'kia' and vehicle_plate = 'نجف 12345' from couriers
+  where id = '00000000-0000-0000-0000-0000000000a1'), 'kia courier saved');
+select pg_temp.as_user(:A);
+select set_account_status('courier', '00000000-0000-0000-0000-0000000000a1', 'active');
+select pg_temp.expect_error($$select top_up_wallet('00000000-0000-0000-0000-0000000000a1', 10000, 'cash')$$, '25000');
+select top_up_wallet('00000000-0000-0000-0000-0000000000a1', 25000, 'cash');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000a1'); select courier_heartbeat(true, 33.316, 44.367);
+
+-- Shop orders never go to the Kia.
+select pg_temp.as_user(:M);
+select create_order('00000000-0000-0000-0000-0000000000f1', '07744444444', 5000) as o5 \gset
+select pg_temp.check(not exists (select 1 from offers where order_id = :'o5'
+  and courier_id = '00000000-0000-0000-0000-0000000000a1'), 'kia gets no shop order');
+select cancel_order(:'o5');
+
+-- Personal account.
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000a2');
+select pg_temp.expect_error($$select register_personal('  ')$$, 'اسمك');
+select pg_temp.check(register_personal('زبون') = 'active', 'personal account active at once');
+select pg_temp.expect_error($$select create_order('00000000-0000-0000-0000-0000000000f1', '07711111111', 1000)$$, 'الحساب الشخصي');
+select pg_temp.expect_error($$select create_personal_order('00000000-0000-0000-0000-0000000000f1', '00000000-0000-0000-0000-0000000000f2', 'car',
+  p_service => 'passengers', p_passengers => 2)$$, 'الركاب غير متاح');
+select create_personal_order('00000000-0000-0000-0000-0000000000f1', '00000000-0000-0000-0000-0000000000f2', 'kia',
+  'قرب الجامع', 'البيت الثالث', '07755555555', 'ثلاجة وغسالة') as o6 \gset
+select pg_temp.check((select delivery_fee = vehicle_fee('kia', distance_km) and items_price = 0 and order_kind = 'personal'
+  and pickup_name = 'المنصور' from orders where id = :'o6'), 'personal order priced by kia bands');
+select pg_temp.check((select array_agg(courier_id)::text from offers where order_id = :'o6')
+  = '{00000000-0000-0000-0000-0000000000a1}', 'only the kia is offered');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000a1');
+select accept_offer(:'o6'); select mark_picked_up(:'o6');
+select pg_temp.expect_error(format('select mark_refused(%L, %L)', :'o6', 'x'), 'لا يمكن');
+select pg_temp.check(mark_delivered(:'o6') = 24000, 'kia commission 1000');
+
+-- Passengers once the admin enables them (cars only).
+select pg_temp.as_user(:A);
+select update_settings('{"passengers_enabled": true}');
+select update_vehicle_type('kia', '{"commission": 1500}');
+select pg_temp.check(vehicle_commission('kia') = 1500, 'admin edits kia commission');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000a2');
+select pg_temp.expect_error($$select create_personal_order('00000000-0000-0000-0000-0000000000f1', '00000000-0000-0000-0000-0000000000f2', 'kia',
+  p_service => 'passengers', p_passengers => 2)$$, 'لا تنقل ركاباً');
+select create_personal_order('00000000-0000-0000-0000-0000000000f1', '00000000-0000-0000-0000-0000000000f2', 'car',
+  p_service => 'passengers', p_passengers => 2) as o7 \gset
+select pg_temp.check((select service = 'passengers' and passengers = 2 from orders where id = :'o7'), 'passenger trip saved');
+select cancel_order(:'o7');
+
 \echo 'ALL DATABASE TESTS PASSED'

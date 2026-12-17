@@ -24,6 +24,14 @@ android {
     defaultConfig {
         // Store ID of the app on Google Play (can never change once published).
         applicationId = "iq.qwk.courier"
+        // Experimental build (QWK_BETA=true in CI): its own app ID and name, so it
+        // installs next to the store app and never replaces it.
+        if (System.getenv("QWK_BETA") == "true") {
+            applicationIdSuffix = ".beta"
+            manifestPlaceholders["appLabel"] = "QWK تجريبي"
+        } else {
+            manifestPlaceholders["appLabel"] = "QWK"
+        }
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
