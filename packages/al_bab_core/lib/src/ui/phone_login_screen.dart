@@ -127,9 +127,8 @@ class _PhoneLoginScreenState extends State<PhoneLoginScreen> {
   Future<void> _resendCode() => _run(() async {
     await _auth.resend(type: OtpType.signup, email: _pendingEmail!);
     if (mounted) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('أرسلنا رمزاً جديداً')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('أرسلنا رمزاً جديداً')));
     }
   });
 

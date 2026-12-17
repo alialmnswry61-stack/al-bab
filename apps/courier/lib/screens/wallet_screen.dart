@@ -38,7 +38,11 @@ class WalletScreen extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 8),
-          TopUpInstructions(settings: settings, courierId: courier.id),
+          TopUpInstructions(
+            settings: settings,
+            courierId: courier.id,
+            vehicleType: courier.vehicleType,
+          ),
           const SizedBox(height: 16),
           Text('سجل الحركات', style: Theme.of(context).textTheme.titleMedium),
           StreamBuilder<List<WalletTx>>(
@@ -90,9 +94,10 @@ class TopUpInstructions extends StatelessWidget {
     super.key,
     required this.settings,
     required this.courierId,
+    this.vehicleType = 'bike',
   });
   final AppSettings settings;
-  final String courierId;
+  final String courierId, vehicleType;
 
   @override
   Widget build(BuildContext context) {
@@ -139,7 +144,10 @@ class TopUpInstructions extends StatelessWidget {
               onPressed: () => Navigator.push(
                 context,
                 MaterialPageRoute(
-                  builder: (_) => TopUpScreen(courierId: courierId),
+                  builder: (_) => TopUpScreen(
+                    courierId: courierId,
+                    vehicleType: vehicleType,
+                  ),
                 ),
               ),
               style: FilledButton.styleFrom(

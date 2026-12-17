@@ -8,8 +8,8 @@ import 'package:signature/signature.dart';
 
 import 'doc_checker.dart';
 
-/// Courier sign-up: name, national ID (both sides), residence card, selfie,
-/// then the pledge with a hand-drawn signature. [initial] pre-fills the form
+/// Courier sign-up: name, vehicle (with its papers unless a bike), national
+/// ID (both sides), residence card, selfie, then the pledge with a hand-drawn signature. [initial] pre-fills the form
 /// when the admin asked the courier to correct their information.
 class RegisterCourierScreen extends StatefulWidget {
   const RegisterCourierScreen({super.key, this.initial, this.onCancel});
@@ -36,6 +36,32 @@ class _RegisterCourierScreenState extends State<RegisterCourierScreen> {
     text: widget.initial?.residenceCardNumber,
   );
   final Map<String, Uint8List> _photos = {};
+
+  /// Chosen vehicle (bike, car, stuta, kia) and its papers.
+  late String? _vehicle = widget.initial?.vehicleType;
+  late final _plate = TextEditingController(text: widget.initial?.vehiclePlate);
+  late final _capacity = TextEditingController(
+    text: widget.initial?.vehicleCapacity,
+  );
+  final Map<String, Uint8List> _vehiclePhotos = {};
+  static const _vehicleDocs = {
+    'drivingLicence': 'إجازة السوق',
+    'vehicleRegistration': 'سنوية العجلة',
+    'vehiclePhoto': 'صورة العجلة ويظهر فيها رقم اللوحة',
+  };
+  bool get _needsPapers => _vehicle != null && _vehicle != 'bike';
+
+  Future<void> _takeVehicle(String key) async {
+    final x = await ImagePicker().pickImage(
+      source: ImageSource.camera,
+      imageQuality: 85,
+      maxWidth: 2000,
+      preferredCameraDevice: CameraDevice.rear,
+    );
+    if (x == null) return;
+    final bytes = await x.readAsBytes();
+    setState(() => _vehiclePhotos[key] = bytes);
+  }
 
   // Smart check results.
   final Map<String, CardCheck> _cardChecks = {};
@@ -206,6 +232,12 @@ class _RegisterCourierScreenState extends State<RegisterCourierScreen> {
       for (final e in _photos.entries) {
         paths[e.key] = await uploadImage(e.value, e.key);
       }
+      final vehiclePaths = <String, String>{};
+      if (_needsPapers) {
+        for (final e in _vehiclePhotos.entries) {
+          vehiclePaths[e.key] = await uploadImage(e.value, e.key);
+        }
+      }
       final signaturePath = await uploadImage(
         signature,
         'signature',
@@ -236,6 +268,12 @@ class _RegisterCourierScreenState extends State<RegisterCourierScreen> {
         'p_residence_card_number': _residenceCard.text.trim(),
         'p_doc_hashes': hashes,
         'p_doc_check': _docCheck,
+        'p_vehicle_type': _vehicle,
+        'p_vehicle_plate': _plate.text.trim(),
+        'p_vehicle_capacity': _capacity.text.trim(),
+        'p_driving_licence_path': vehiclePaths['drivingLicence'],
+        'p_vehicle_registration_path': vehiclePaths['vehicleRegistration'],
+        'p_vehicle_photo_path': vehiclePaths['vehiclePhoto'],
       });
     });
   }
@@ -247,6 +285,15 @@ class _RegisterCourierScreenState extends State<RegisterCourierScreen> {
       return _snack('اكتب الاسم الثلاثي');
     }
     if (_step == 1) {
+      if (_vehicle == null) return _snack('اختر نوع العجلة');
+      if (_needsPapers) {
+        if (_plate.text.trim().isEmpty) return _snack('اكتب رقم اللوحة');
+        if (_vehicleDocs.keys.any((k) => _vehiclePhotos[k] == null)) {
+          return _snack('صوّر إجازة السوق والسنوية والعجلة');
+        }
+      }
+    }
+    if (_step == 2) {
       if (_nationalId.text.trim().length != 12) {
         return _snack('رقم البطاقة الوطنية يتكون من 12 رقماً');
       }
@@ -256,12 +303,102 @@ class _RegisterCourierScreenState extends State<RegisterCourierScreen> {
       if (_photos.length < _docs.length) return _snack('أكمل كل الصور');
       if (!await _confirmNumbers()) return;
     }
-    if (_step == 2) {
+    if (_step == 3) {
       _submit();
       return;
     }
     setState(() => _step++);
   }
+
+  Widget _vehicleStep() => StreamBuilder<List<VehicleType>>(
+    stream: AlBabApi.instance.vehicleTypes(),
+    builder: (context, snap) {
+      final types = snap.data;
+      if (types == null) {
+        return const Padding(
+          padding: EdgeInsets.all(16),
+          child: Center(child: CircularProgressIndicator()),
+        );
+      }
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text('اختر العجلة التي تملكها. تصلك الطلبات المناسبة لها فقط.'),
+          const SizedBox(height: 8),
+          for (final v in types)
+            Card(
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+                side: BorderSide(
+                  color: _vehicle == v.code ? qwkLime : Colors.transparent,
+                  width: 3,
+                ),
+              ),
+              child: ListTile(
+                leading: Text(
+                  vehicleEmoji[v.code] ?? '🚘',
+                  style: const TextStyle(fontSize: 32),
+                ),
+                title: Text(
+                  v.name,
+                  style: const TextStyle(fontWeight: FontWeight.bold),
+                ),
+                subtitle: Text(
+                  '${v.description}\n'
+                  'العمولة ${formatIqd(v.commission)} لكل رحلة • '
+                  'أقل تعبئة ${formatIqd(v.minTopUp)}',
+                ),
+                isThreeLine: true,
+                trailing: _vehicle == v.code
+                    ? const Icon(Icons.check_circle, color: Colors.green)
+                    : null,
+                onTap: () => setState(() => _vehicle = v.code),
+              ),
+            ),
+          if (_needsPapers) ...[
+            const SizedBox(height: 8),
+            TextField(
+              controller: _plate,
+              maxLength: 30,
+              decoration: const InputDecoration(
+                labelText: 'رقم اللوحة',
+                hintText: 'مثال: نجف 12345',
+                prefixIcon: Icon(Icons.pin),
+              ),
+            ),
+            if (_vehicle == 'kia')
+              TextField(
+                controller: _capacity,
+                maxLength: 30,
+                decoration: const InputDecoration(
+                  labelText: 'الحمولة',
+                  hintText: 'مثال: 5 طن',
+                  prefixIcon: Icon(Icons.scale),
+                ),
+              ),
+            for (final e in _vehicleDocs.entries)
+              Card(
+                child: ListTile(
+                  leading: _vehiclePhotos[e.key] == null
+                      ? const Icon(Icons.photo_camera)
+                      : Image.memory(
+                          _vehiclePhotos[e.key]!,
+                          width: 56,
+                          height: 56,
+                          fit: BoxFit.cover,
+                        ),
+                  title: Text(e.value),
+                  trailing: _vehiclePhotos[e.key] == null
+                      ? const Icon(Icons.chevron_left)
+                      : const Icon(Icons.check_circle, color: Colors.green),
+                  onTap: () => _takeVehicle(e.key),
+                ),
+              ),
+          ],
+        ],
+      );
+    },
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -295,7 +432,7 @@ class _RegisterCourierScreenState extends State<RegisterCourierScreen> {
               FilledButton(
                 onPressed: details.onStepContinue,
                 style: FilledButton.styleFrom(minimumSize: const Size(140, 48)),
-                child: Text(_step == 2 ? 'إرسال' : 'التالي'),
+                child: Text(_step == 3 ? 'إرسال' : 'التالي'),
               ),
               if (details.onStepCancel != null)
                 TextButton(
@@ -335,8 +472,13 @@ class _RegisterCourierScreenState extends State<RegisterCourierScreen> {
             ),
           ),
           Step(
-            title: const Text('المستمسكات والصورة الشخصية'),
+            title: const Text('نوع العجلة'),
             isActive: _step >= 1,
+            content: _vehicleStep(),
+          ),
+          Step(
+            title: const Text('المستمسكات والصورة الشخصية'),
+            isActive: _step >= 2,
             content: Column(
               children: [
                 TextField(
@@ -407,7 +549,7 @@ class _RegisterCourierScreenState extends State<RegisterCourierScreen> {
           ),
           Step(
             title: const Text('التعهد والتوقيع'),
-            isActive: _step >= 2,
+            isActive: _step >= 3,
             content: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [

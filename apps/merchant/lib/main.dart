@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'screens/home_screen.dart';
+import 'screens/personal_screens.dart';
 import 'screens/register_screen.dart';
 import 'screens/splash_screen.dart';
 
@@ -63,9 +64,12 @@ class AuthGate extends StatelessWidget {
                 );
               }
               final account = snap.data;
-              if (account == null) return const RegisterMerchantScreen();
+              if (account == null) return const AccountTypeScreen();
               return switch (account.status) {
-                AccountStatus.active => HomeScreen(merchant: account),
+                AccountStatus.active =>
+                  account.isPersonal
+                      ? PersonalHomeScreen(merchant: account)
+                      : HomeScreen(merchant: account),
                 AccountStatus.needs_changes => FixInfoScreen(merchant: account),
                 AccountStatus.pending => const AccountStatusScreen(
                   title: 'حسابك قيد المراجعة',

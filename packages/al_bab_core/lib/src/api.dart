@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -53,6 +54,51 @@ class AlBabApi {
             .map(Zone.fromRow)
             .where((z) => !activeOnly || z.active)
             .toList(),
+      );
+
+  /// Settings with the commission and smallest top-up of [vehicleCode]
+  /// (a courier's own rules).
+  Stream<AppSettings> settingsForVehicle(String vehicleCode) {
+    late final StreamController<AppSettings> out;
+    AppSettings? s;
+    List<VehicleType>? types;
+    final subs = <StreamSubscription<Object?>>[];
+    void emit() {
+      if (s == null) return;
+      final v = types?.where((t) => t.code == vehicleCode).firstOrNull;
+      out.add(s!.withVehicle(v));
+    }
+
+    out = StreamController<AppSettings>(
+      onListen: () {
+        subs.add(
+          settings().listen((v) => {s = v, emit()}, onError: out.addError),
+        );
+        subs.add(
+          vehicleTypes(activeOnly: false)
+              .listen((v) => {types = v, emit()}, onError: out.addError),
+        );
+      },
+      onCancel: () async {
+        for (final x in subs) {
+          await x.cancel();
+        }
+      },
+    );
+    return out.stream;
+  }
+
+  /// Vehicle types, in display order (admin sees hidden ones too).
+  Stream<List<VehicleType>> vehicleTypes({bool activeOnly = true}) => db
+      .from('vehicle_types')
+      .stream(primaryKey: ['code'])
+      .map(
+        (rows) =>
+            rows
+                .map(VehicleType.fromRow)
+                .where((v) => !activeOnly || v.active)
+                .toList()
+              ..sort((a, b) => a.sort.compareTo(b.sort)),
       );
 
   Stream<Merchant?> merchant(String id) => db

@@ -58,32 +58,68 @@ class OrderScreen extends StatelessWidget {
                     onPressed: () => callPhone(o.courierPhone!),
                   ),
                 ),
-              ListTile(
-                title: const Text('منطقة الزبون'),
-                trailing: Text(o.zoneName),
-              ),
-              ListTile(
-                title: const Text('رقم الزبون'),
-                trailing: Text(
-                  o.customerPhone,
-                  textDirection: TextDirection.ltr,
+              if (o.isPersonal) ...[
+                ListTile(
+                  leading: Text(
+                    vehicleEmoji[o.vehicleType] ?? '🚘',
+                    style: const TextStyle(fontSize: 26),
+                  ),
+                  title: Text(
+                    vehicleLabel(o.vehicleType) +
+                        (o.service == 'passengers'
+                            ? ' • ركاب (${o.passengers ?? 1})'
+                            : ''),
+                  ),
                 ),
-              ),
-              ListTile(
-                title: const Text('السعر الكامل (يدفعه الزبون)'),
-                trailing: Text(
-                  formatIqd(o.totalForCustomer),
-                  style: const TextStyle(fontWeight: FontWeight.bold),
+                ListTile(
+                  leading: const Icon(Icons.trip_origin, color: Colors.green),
+                  title: Text('من: ${o.pickupName}'),
+                  subtitle: o.pickupAddress.isEmpty
+                      ? null
+                      : Text(o.pickupAddress),
                 ),
-              ),
-              ListTile(
-                title: const Text('منها أجرة التوصيل'),
-                trailing: Text(formatIqd(o.deliveryFee)),
-              ),
-              ListTile(
-                title: const Text('يدفع لك المندوب'),
-                trailing: Text(formatIqd(o.itemsPrice)),
-              ),
+                ListTile(
+                  leading: const Icon(Icons.place, color: Colors.red),
+                  title: Text('إلى: ${o.zoneName}'),
+                  subtitle: o.customerAddress.isEmpty
+                      ? null
+                      : Text(o.customerAddress),
+                ),
+                ListTile(
+                  title: const Text('الأجرة (نقداً للمندوب عند التحميل)'),
+                  trailing: Text(
+                    formatIqd(o.deliveryFee),
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                ),
+              ] else ...[
+                ListTile(
+                  title: const Text('منطقة الزبون'),
+                  trailing: Text(o.zoneName),
+                ),
+                ListTile(
+                  title: const Text('رقم الزبون'),
+                  trailing: Text(
+                    o.customerPhone,
+                    textDirection: TextDirection.ltr,
+                  ),
+                ),
+                ListTile(
+                  title: const Text('السعر الكامل (يدفعه الزبون)'),
+                  trailing: Text(
+                    formatIqd(o.totalForCustomer),
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                ),
+                ListTile(
+                  title: const Text('منها أجرة التوصيل'),
+                  trailing: Text(formatIqd(o.deliveryFee)),
+                ),
+                ListTile(
+                  title: const Text('يدفع لك المندوب'),
+                  trailing: Text(formatIqd(o.itemsPrice)),
+                ),
+              ],
               if (o.notes.isNotEmpty)
                 ListTile(title: const Text('ملاحظات'), subtitle: Text(o.notes)),
               if (o.refusalReason != null)
