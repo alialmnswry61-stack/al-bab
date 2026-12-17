@@ -20,7 +20,7 @@ concurrency:
 env:
   # The qwk-beta Supabase project (public address and publishable key).
   BETA_SUPABASE_URL: "https://ytchittuunoumqfkvuex.supabase.co"
-  BETA_SUPABASE_KEY: ""
+  BETA_SUPABASE_KEY: "sb_publishable_O3Mr2y2KKxlXY595RBj1aQ_kJkL6upT"
 
 jobs:
   database-tests:
