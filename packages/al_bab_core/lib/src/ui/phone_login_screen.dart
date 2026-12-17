@@ -11,6 +11,10 @@ import 'logo.dart';
 /// email and password; the email is the Supabase login (confirmed with a
 /// code when "Confirm email" is on) and the phone goes in the metadata.
 /// Older accounts are email accounts named {phone digits}@phone.albab.app.
+/// Experimental builds (--dart-define=PHONE_ONLY=true) sign up with phone
+/// and password only, as {digits}@phone.albab.app, with no email step.
+const phoneOnlySignup = bool.fromEnvironment('PHONE_ONLY');
+
 String phoneAccountEmail(String e164Phone) =>
     '${e164Phone.replaceAll('+', '')}@phone.albab.app';
 
@@ -81,7 +85,9 @@ class _PhoneLoginScreenState extends State<PhoneLoginScreen> {
 
   Future<void> _signUp() async {
     final phone = normalizeIraqiPhone(_phone.text);
-    final email = _email.text.trim().toLowerCase();
+    final email = phoneOnlySignup && phone != null
+        ? phoneAccountEmail(phone)
+        : _email.text.trim().toLowerCase();
     if (phone == null) {
       return _fail('اكتب رقم هاتف عراقي صحيح، مثل 07701234567');
     }
@@ -127,8 +133,9 @@ class _PhoneLoginScreenState extends State<PhoneLoginScreen> {
   Future<void> _resendCode() => _run(() async {
     await _auth.resend(type: OtpType.signup, email: _pendingEmail!);
     if (mounted) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('أرسلنا رمزاً جديداً')));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('أرسلنا رمزاً جديداً')));
     }
   });
 
@@ -235,13 +242,14 @@ class _PhoneLoginScreenState extends State<PhoneLoginScreen> {
                       icon: Icons.phone,
                       type: TextInputType.phone,
                     ),
-                    _field(
-                      _email,
-                      'البريد الإلكتروني',
-                      hint: 'name@gmail.com',
-                      icon: Icons.email,
-                      type: TextInputType.emailAddress,
-                    ),
+                    if (!phoneOnlySignup)
+                      _field(
+                        _email,
+                        'البريد الإلكتروني',
+                        hint: 'name@gmail.com',
+                        icon: Icons.email,
+                        type: TextInputType.emailAddress,
+                      ),
                     _field(
                       _password,
                       'إنشاء كلمة المرور',
