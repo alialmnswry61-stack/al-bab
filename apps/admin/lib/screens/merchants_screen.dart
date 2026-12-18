@@ -3,21 +3,25 @@ import 'package:material_ui/material_ui.dart';
 
 import 'merchant_detail_screen.dart';
 
+/// Shops, or (personal: true) the personal accounts that ask for couriers.
 class MerchantsScreen extends StatelessWidget {
-  const MerchantsScreen({super.key});
+  const MerchantsScreen({super.key, this.personal = false});
+  final bool personal;
 
   @override
   Widget build(BuildContext context) {
     final api = AlBabApi.instance;
     return Scaffold(
-      appBar: AppBar(title: const Text('المحلات والمطاعم')),
+      appBar: AppBar(
+        title: Text(personal ? 'الحسابات الشخصية' : 'المحلات والمطاعم'),
+      ),
       body: StreamBuilder<List<Merchant>>(
         stream: api.merchants(),
         builder: (context, snap) {
           if (!snap.hasData) {
             return const Center(child: CircularProgressIndicator());
           }
-          final list = [...snap.data!]
+          final list = [...snap.data!.where((m) => m.isPersonal == personal)]
             ..sort((a, b) {
               // New (not yet reviewed) shops first.
               if (a.reviewed != b.reviewed) return a.reviewed ? 1 : -1;

@@ -59,31 +59,96 @@ class OrderScreen extends StatelessWidget {
                   ),
                 ),
               ListTile(
-                title: const Text('منطقة الزبون'),
-                trailing: Text(o.zoneName),
+                leading: Icon(switch (o.vehicleType) {
+                  'car' => Icons.directions_car,
+                  'stuta' => Icons.electric_rickshaw,
+                  'kia' => Icons.local_shipping,
+                  _ => Icons.two_wheeler,
+                }),
+                title: const Text('نوع المندوب'),
+                trailing: Text(o.vehicleLabel),
               ),
-              ListTile(
-                title: const Text('رقم الزبون'),
-                trailing: Text(
-                  o.customerPhone,
-                  textDirection: TextDirection.ltr,
+              if (o.isPersonal) ...[
+                if (o.service == 'passengers')
+                  ListTile(title: Text('ركاب: ${o.passengers ?? 1}')),
+                ListTile(
+                  leading: const Icon(Icons.trip_origin, color: Colors.green),
+                  title: Text('من: ${o.pickupName}'),
+                  subtitle: o.pickupAddress.isEmpty
+                      ? null
+                      : Text(o.pickupAddress),
                 ),
-              ),
-              ListTile(
-                title: const Text('السعر الكامل (يدفعه الزبون)'),
-                trailing: Text(
-                  formatIqd(o.totalForCustomer),
-                  style: const TextStyle(fontWeight: FontWeight.bold),
+                ListTile(
+                  leading: const Icon(Icons.place, color: Colors.red),
+                  title: Text('إلى: ${o.zoneName}'),
+                  subtitle: o.customerAddress.isEmpty
+                      ? null
+                      : Text(o.customerAddress),
                 ),
-              ),
-              ListTile(
-                title: const Text('منها أجرة التوصيل'),
-                trailing: Text(formatIqd(o.deliveryFee)),
-              ),
-              ListTile(
-                title: const Text('يدفع لك المندوب'),
-                trailing: Text(formatIqd(o.itemsPrice)),
-              ),
+                ListTile(
+                  title: const Text('الأجرة (نقداً للمندوب عند التحميل)'),
+                  trailing: Text(
+                    formatIqd(o.deliveryFee),
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                ),
+              ] else if (o.isTrip) ...[
+                ListTile(
+                  title: const Text('عدد الطلبات'),
+                  trailing: Text('${o.orderCount} (سُلّم ${o.deliveredCount})'),
+                ),
+                ListTile(
+                  title: const Text('يدفع لك المندوب عن كل الطلبات'),
+                  trailing: Text(
+                    formatIqd(o.itemsPrice),
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                ),
+                ListTile(
+                  title: const Text('أجور التوصيل حتى الآن'),
+                  trailing: Text(formatIqd(o.deliveryFee)),
+                ),
+                for (final st in o.stops)
+                  ListTile(
+                    dense: true,
+                    leading: CircleAvatar(radius: 14, child: Text('${st.n}')),
+                    title: Text(
+                      [
+                        st.statusLabel,
+                        if (st.zoneName.isNotEmpty) st.zoneName,
+                      ].join(' • '),
+                    ),
+                    subtitle: st.reason != null ? Text(st.reason!) : null,
+                    trailing: st.delivered ? Text(formatIqd(st.fee)) : null,
+                  ),
+              ] else ...[
+                ListTile(
+                  title: const Text('منطقة الزبون'),
+                  trailing: Text(o.zoneName),
+                ),
+                ListTile(
+                  title: const Text('رقم الزبون'),
+                  trailing: Text(
+                    o.customerPhone,
+                    textDirection: TextDirection.ltr,
+                  ),
+                ),
+                ListTile(
+                  title: const Text('السعر الكامل (يدفعه الزبون)'),
+                  trailing: Text(
+                    formatIqd(o.totalForCustomer),
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                ),
+                ListTile(
+                  title: const Text('منها أجرة التوصيل'),
+                  trailing: Text(formatIqd(o.deliveryFee)),
+                ),
+                ListTile(
+                  title: const Text('يدفع لك المندوب'),
+                  trailing: Text(formatIqd(o.itemsPrice)),
+                ),
+              ],
               if (o.notes.isNotEmpty)
                 ListTile(title: const Text('ملاحظات'), subtitle: Text(o.notes)),
               if (o.refusalReason != null)
@@ -103,8 +168,10 @@ class OrderScreen extends StatelessWidget {
                   child: const Text('إعادة طلب مندوب'),
                 ),
               if (o.status == OrderStatus.refused) ...[
-                const Text(
-                  'بعد أن يعيد المندوب الطلب، أعد له المبلغ الذي دفعه ثم اضغط التأكيد.',
+                Text(
+                  o.isTrip
+                      ? 'بعد أن يعيد المندوب الطلبات المرفوضة، أعد له ما دفعه عنها ثم اضغط التأكيد.'
+                      : 'بعد أن يعيد المندوب الطلب، أعد له المبلغ الذي دفعه ثم اضغط التأكيد.',
                 ),
                 const SizedBox(height: 8),
                 FilledButton(

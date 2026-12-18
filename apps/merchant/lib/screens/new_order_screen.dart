@@ -5,9 +5,12 @@ import 'package:material_ui/material_ui.dart';
 import 'order_screen.dart';
 
 /// Merchant fills the order by hand, or attaches a photo of the receipt.
-/// Customer phone, area and the full price are always required. The full
-/// price is what the customer pays, delivery fee included; the courier pays
-/// the shop that price minus the fee in cash at pickup.
+/// The shop first picks a bike or a car courier (a car costs more) and how
+/// many orders the courier takes. One order: customer phone, area and the
+/// full price are required. The full price is what the customer pays,
+/// delivery fee included; the courier pays the shop that price minus the fee
+/// in cash at pickup. Several orders: only what the courier pays the shop
+/// for all of them; the courier saves each customer's place on arrival.
 class NewOrderScreen extends StatefulWidget {
   const NewOrderScreen({super.key, required this.merchant});
   final Merchant merchant;
@@ -23,6 +26,9 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
   final _address = TextEditingController();
   final _notes = TextEditingController();
   Zone? _zone;
+  String _vehicle = 'bike';
+  int _count = 1;
+  bool get _trip => _count > 1;
 
   int? get _total =>
       int.tryParse(_price.text.replaceAll(RegExp(r'[^0-9]'), ''));
@@ -38,7 +44,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
   }
 
   Future<void> _submit() async {
-    if (!_form.currentState!.validate() || _zone == null) return;
+    if (!_form.currentState!.validate() || (!_trip && _zone == null)) return;
     String? orderId;
     final ok = await runWithFeedback(context, () async {
       String? receiptPath;
@@ -49,15 +55,29 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
           folder: 'receipts',
         );
       }
-      orderId = await AlBabApi.instance.rpc<String>('create_order', {
-        'p_zone_id': _zone!.id,
-        'p_customer_phone': normalizeIraqiPhone(_phone.text),
-        'p_items_price': 0,
-        'p_total_price': _total,
-        'p_customer_address': _address.text.trim(),
-        'p_notes': _notes.text.trim(),
-        'p_receipt_photo_path': receiptPath,
-      });
+      orderId = await AlBabApi.instance.rpc<String>(
+        'create_order',
+        _trip
+            ? {
+                'p_zone_id': null,
+                'p_customer_phone': null,
+                'p_items_price': _total,
+                'p_notes': _notes.text.trim(),
+                'p_receipt_photo_path': receiptPath,
+                'p_vehicle_type': _vehicle,
+                'p_order_count': _count,
+              }
+            : {
+                'p_zone_id': _zone!.id,
+                'p_customer_phone': normalizeIraqiPhone(_phone.text),
+                'p_items_price': 0,
+                'p_total_price': _total,
+                'p_customer_address': _address.text.trim(),
+                'p_notes': _notes.text.trim(),
+                'p_receipt_photo_path': receiptPath,
+                'p_vehicle_type': _vehicle,
+              },
+      );
     }, success: 'تم إرسال الطلب للمناديب');
     if (ok && mounted && orderId != null) {
       Navigator.pushReplacement(
@@ -70,7 +90,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
   String _zoneLabel(Zone z, AppSettings settings) {
     final here = widget.merchant.location;
     if (here == null || z.center == null) return z.name;
-    final fee = settings.feeFor(distanceKm(here, z.center!));
+    final fee = settings.feeForVehicle(distanceKm(here, z.center!), _vehicle);
     return fee == null
         ? '${z.name} (خارج النطاق)'
         : '${z.name} • ${formatIqd(fee)}';
@@ -154,112 +174,204 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
           final km = (_zone?.center != null && here != null)
               ? distanceKm(here, _zone!.center!)
               : null;
-          final fee = km == null ? null : settings.feeFor(km);
+          final fee = km == null ? null : settings.feeForVehicle(km, _vehicle);
           return Form(
             key: _form,
             child: ListView(
               padding: const EdgeInsets.all(16),
               children: [
-                StreamBuilder<List<Zone>>(
-                  stream: AlBabApi.instance.zones(),
-                  builder: (context, snap) => FormField<Zone>(
-                    initialValue: _zone,
-                    validator: (_) => _zone == null ? 'اختر المنطقة' : null,
-                    builder: (field) => InkWell(
-                      onTap: () async {
-                        final z = await _pickZone(
-                          snap.data ?? const <Zone>[],
-                          settings,
-                        );
-                        if (z != null) {
-                          setState(() => _zone = z);
-                          field.didChange(z);
-                        }
-                      },
-                      child: InputDecorator(
-                        decoration: InputDecoration(
-                          labelText: 'منطقة الزبون',
-                          errorText: field.errorText,
-                          suffixIcon: const Icon(Icons.search),
-                        ),
-                        child: Text(
-                          _zone == null
-                              ? 'اضغط لاختيار الحي أو المنطقة'
-                              : _zone!.name,
-                        ),
+                Text(
+                  'نوع المندوب',
+                  style: Theme.of(context).textTheme.titleSmall,
+                ),
+                const SizedBox(height: 8),
+                SegmentedButton<String>(
+                  segments: const [
+                    ButtonSegment(
+                      value: 'bike',
+                      icon: Icon(Icons.two_wheeler),
+                      label: Text('دراجة'),
+                    ),
+                    ButtonSegment(
+                      value: 'car',
+                      icon: Icon(Icons.directions_car),
+                      label: Text('سيارة'),
+                    ),
+                  ],
+                  selected: {_vehicle},
+                  onSelectionChanged: (v) => setState(() => _vehicle = v.first),
+                ),
+                if (_vehicle == 'car')
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Text(
+                      'أجرة السيارة أكثر من الدراجة بـ ${formatIqd(settings.carExtraFee)} لكل طلب',
+                    ),
+                  ),
+                const SizedBox(height: 16),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'عدد الطلبات مع المندوب',
+                        style: Theme.of(context).textTheme.titleSmall,
                       ),
                     ),
-                  ),
-                ),
-                if (_zone != null)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 8),
-                    child: Text(
-                      fee == null
-                          ? 'المنطقة خارج نطاق التوصيل'
-                          : 'أجرة التوصيل: ${formatIqd(fee)}',
-                      style: Theme.of(context).textTheme.titleMedium,
+                    IconButton.outlined(
+                      onPressed: _count > 1
+                          ? () => setState(() => _count--)
+                          : null,
+                      icon: const Icon(Icons.remove),
                     ),
-                  ),
-                const SizedBox(height: 12),
-                TextFormField(
-                  controller: _phone,
-                  keyboardType: TextInputType.phone,
-                  textDirection: TextDirection.ltr,
-                  decoration: const InputDecoration(
-                    labelText: 'رقم هاتف الزبون',
-                  ),
-                  validator: (v) => normalizeIraqiPhone(v ?? '') == null
-                      ? 'رقم غير صحيح'
-                      : null,
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      child: Text(
+                        '$_count',
+                        style: Theme.of(context).textTheme.headlineSmall,
+                      ),
+                    ),
+                    IconButton.outlined(
+                      onPressed: _count < 10
+                          ? () => setState(() => _count++)
+                          : null,
+                      icon: const Icon(Icons.add),
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 12),
-                TextFormField(
-                  controller: _price,
-                  keyboardType: TextInputType.number,
-                  onChanged: (_) => setState(() {}),
-                  decoration: const InputDecoration(
-                    labelText: 'السعر الكامل للزبون (شامل التوصيل)',
-                    helperText:
-                        'المبلغ الذي يدفعه الزبون كاملاً، مع أجرة التوصيل',
-                  ),
-                  validator: (v) {
-                    final t = int.tryParse(
-                      (v ?? '').replaceAll(RegExp(r'[^0-9]'), ''),
-                    );
-                    if (t == null) return 'اكتب السعر';
-                    if (fee != null && t <= fee) {
-                      return 'السعر يجب أن يكون أكبر من أجرة التوصيل';
-                    }
-                    return null;
-                  },
-                ),
-                if (fee != null && (_total ?? 0) > fee)
+                if (_trip) ...[
+                  const SizedBox(height: 8),
                   Card(
-                    margin: const EdgeInsets.only(top: 8),
                     child: Padding(
                       padding: const EdgeInsets.all(12),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          _line('يدفع الزبون', formatIqd(_total!)),
-                          _line('منها أجرة التوصيل', formatIqd(fee)),
-                          _line(
-                            'يدفع لك المندوب عند الاستلام',
-                            formatIqd(_total! - fee),
-                            bold: true,
-                          ),
-                        ],
+                      child: Text(
+                        'يستلم المندوب $_count طلبات مرة واحدة ويوصلها بالتدريج. '
+                        'عند كل زبون يحفظ المندوب موقعه، وتُحسب أجرة كل زبون حسب بعده عن محلك'
+                        '${_vehicle == 'car' ? ' (مع زيادة السيارة)' : ''}. '
+                        'اكتب أرقام الزبائن وأسعارهم على الوصولات.',
                       ),
                     ),
                   ),
-                const SizedBox(height: 12),
-                TextFormField(
-                  controller: _address,
-                  decoration: const InputDecoration(
-                    labelText: 'عنوان الزبون (اختياري)',
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    controller: _price,
+                    keyboardType: TextInputType.number,
+                    onChanged: (_) => setState(() {}),
+                    decoration: const InputDecoration(
+                      labelText: 'المبلغ الذي يدفعه لك المندوب عن كل الطلبات',
+                      helperText: 'مجموع أسعار الطلبات بدون أجرة التوصيل',
+                    ),
+                    validator: (v) =>
+                        int.tryParse(
+                              (v ?? '').replaceAll(RegExp(r'[^0-9]'), ''),
+                            ) ==
+                            null
+                        ? 'اكتب المبلغ'
+                        : null,
                   ),
-                ),
+                ],
+                const SizedBox(height: 16),
+                if (!_trip) ...[
+                  StreamBuilder<List<Zone>>(
+                    stream: AlBabApi.instance.zones(),
+                    builder: (context, snap) => FormField<Zone>(
+                      initialValue: _zone,
+                      validator: (_) => _zone == null ? 'اختر المنطقة' : null,
+                      builder: (field) => InkWell(
+                        onTap: () async {
+                          final z = await _pickZone(
+                            snap.data ?? const <Zone>[],
+                            settings,
+                          );
+                          if (z != null) {
+                            setState(() => _zone = z);
+                            field.didChange(z);
+                          }
+                        },
+                        child: InputDecorator(
+                          decoration: InputDecoration(
+                            labelText: 'منطقة الزبون',
+                            errorText: field.errorText,
+                            suffixIcon: const Icon(Icons.search),
+                          ),
+                          child: Text(
+                            _zone == null
+                                ? 'اضغط لاختيار الحي أو المنطقة'
+                                : _zone!.name,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (_zone != null)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      child: Text(
+                        fee == null
+                            ? 'المنطقة خارج نطاق التوصيل'
+                            : 'أجرة التوصيل: ${formatIqd(fee)}',
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                    ),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    controller: _phone,
+                    keyboardType: TextInputType.phone,
+                    textDirection: TextDirection.ltr,
+                    decoration: const InputDecoration(
+                      labelText: 'رقم هاتف الزبون',
+                    ),
+                    validator: (v) => normalizeIraqiPhone(v ?? '') == null
+                        ? 'رقم غير صحيح'
+                        : null,
+                  ),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    controller: _price,
+                    keyboardType: TextInputType.number,
+                    onChanged: (_) => setState(() {}),
+                    decoration: const InputDecoration(
+                      labelText: 'السعر الكامل للزبون (شامل التوصيل)',
+                      helperText:
+                          'المبلغ الذي يدفعه الزبون كاملاً، مع أجرة التوصيل',
+                    ),
+                    validator: (v) {
+                      final t = int.tryParse(
+                        (v ?? '').replaceAll(RegExp(r'[^0-9]'), ''),
+                      );
+                      if (t == null) return 'اكتب السعر';
+                      if (fee != null && t <= fee) {
+                        return 'السعر يجب أن يكون أكبر من أجرة التوصيل';
+                      }
+                      return null;
+                    },
+                  ),
+                  if (fee != null && (_total ?? 0) > fee)
+                    Card(
+                      margin: const EdgeInsets.only(top: 8),
+                      child: Padding(
+                        padding: const EdgeInsets.all(12),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            _line('يدفع الزبون', formatIqd(_total!)),
+                            _line('منها أجرة التوصيل', formatIqd(fee)),
+                            _line(
+                              'يدفع لك المندوب عند الاستلام',
+                              formatIqd(_total! - fee),
+                              bold: true,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    controller: _address,
+                    decoration: const InputDecoration(
+                      labelText: 'عنوان الزبون (اختياري)',
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 12),
                 TextFormField(
                   controller: _notes,
@@ -300,8 +412,12 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                   ),
                 const SizedBox(height: 24),
                 FilledButton(
-                  onPressed: fee == null ? null : _submit,
-                  child: const Text('اطلب مندوب'),
+                  onPressed: (fee == null && !_trip) ? null : _submit,
+                  child: Text(
+                    _trip
+                        ? 'اطلب ${vehicleLabelOf(_vehicle)} لـ $_count طلبات'
+                        : 'اطلب ${vehicleLabelOf(_vehicle)}',
+                  ),
                 ),
               ],
             ),

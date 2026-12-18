@@ -70,7 +70,12 @@ class Merchant {
       email = r['email'],
       deletionRequestedAt = _ts(r['deletion_requested_at']),
       featured = r['featured'] == true,
+      accountType = r['account_type'] ?? 'business',
       createdAt = _ts(r['created_at']);
+
+  /// business = a shop; personal = a person who asks for a courier.
+  final String accountType;
+  bool get isPersonal => accountType == 'personal';
 
   /// "Featured" badge: one of the most active shops of the last 30 days.
   final bool featured;
@@ -93,7 +98,8 @@ class Merchant {
   final AccountStatus status;
   final DateTime? createdAt;
 
-  String get categoryLabel => merchantCategories[category] ?? category;
+  String get categoryLabel =>
+      isPersonal ? 'حساب شخصي' : (merchantCategories[category] ?? category);
 }
 
 class Courier {
@@ -132,7 +138,27 @@ class Courier {
       photoPath = r['photo_path'],
       pendingPhotoPath = r['pending_photo_path'],
       pendingPhotoAt = _ts(r['pending_photo_at']),
-      featured = r['featured'] == true;
+      featured = r['featured'] == true,
+      vehicleType = r['vehicle_type'] ?? 'bike',
+      vehiclePlate = r['vehicle_plate'],
+      vehicleCapacity = r['vehicle_capacity'],
+      drivingLicencePath = r['driving_licence_path'],
+      vehicleRegistrationPath = r['vehicle_registration_path'],
+      vehiclePhotoPath = r['vehicle_photo_path'];
+
+  /// bike, car, stuta or kia.
+  final String vehicleType;
+
+  /// Load of a Kia, e.g. "5 طن".
+  final String? vehicleCapacity;
+  bool get isCar => vehicleType == 'car';
+  String get vehicleLabel => vehicleLabelOf(vehicleType);
+
+  /// A car's papers (null for a bike).
+  final String? vehiclePlate,
+      drivingLicencePath,
+      vehicleRegistrationPath,
+      vehiclePhotoPath;
 
   /// A new live photo waiting for the admin's approval.
   final String? pendingPhotoPath;
@@ -185,6 +211,46 @@ class Courier {
       signaturePath;
 }
 
+/// Arabic name of a vehicle type.
+String vehicleLabelOf(String? v) => switch (v) {
+  'car' => 'سيارة',
+  'stuta' => 'ستوتة',
+  'kia' => 'كيا حمل',
+  _ => 'دراجة',
+};
+
+/// One customer of a trip with several orders.
+class TripStop {
+  TripStop.fromRow(DbRow r)
+    : n = _int(r['n']),
+      status = r['status'] ?? '',
+      location = LatLngPoint.of(r),
+      zoneName = r['zone_name'] ?? '',
+      km = (r['km'] as num?)?.toDouble(),
+      fee = _int(r['fee']),
+      phone = r['phone'],
+      reason = r['reason'],
+      at = _ts(r['at']);
+
+  final int n, fee;
+
+  /// delivered, refused (on the way back to the shop) or returned.
+  final String status;
+  final LatLngPoint? location;
+  final String zoneName;
+  final double? km;
+  final String? phone, reason;
+  final DateTime? at;
+
+  bool get delivered => status == 'delivered';
+  String get statusLabel => switch (status) {
+    'delivered' => 'تم التسليم',
+    'refused' => 'رفضه الزبون',
+    'returned' => 'أُرجع للمحل',
+    _ => status,
+  };
+}
+
 enum OrderStatus {
   searching,
   no_courier,
@@ -231,7 +297,47 @@ class DeliveryOrder {
       courierName = r['courier_name'],
       courierPhone = r['courier_phone'],
       refusalReason = r['refusal_reason'],
+      commission = (r['commission'] as num?)?.toInt(),
+      vehicleType = r['vehicle_type'] ?? 'bike',
+      orderKind = r['order_kind'] ?? 'shop',
+      service = r['service'] ?? 'goods',
+      passengers = (r['passengers'] as num?)?.toInt(),
+      pickupName = r['pickup_name'] ?? '',
+      pickupAddress = r['pickup_address'] ?? '',
+      orderCount = _int(r['order_count'] ?? 1),
+      stops = [
+        for (final s in (r['stops'] as List?) ?? const [])
+          TripStop.fromRow(Map<String, dynamic>.from(s as Map)),
+      ],
       createdAt = _ts(r['created_at']);
+
+  /// Commission taken from the courier (sum of the trip's delivered orders).
+  final int? commission;
+
+  /// bike, car, stuta or kia, chosen by the shop or the person.
+  final String vehicleType;
+
+  /// shop = a shop's delivery; personal = "اطلب مندوب" from a person:
+  /// merchant* is the person and the pickup point, zone* the drop-off, and
+  /// [deliveryFee] the trip price paid in cash at loading.
+  final String orderKind, service, pickupName, pickupAddress;
+  final int? passengers;
+  bool get isPersonal => orderKind == 'personal';
+  String get vehicleLabel => vehicleLabelOf(vehicleType);
+
+  /// How many orders the courier takes in this trip (1 = a normal order).
+  final int orderCount;
+  bool get isTrip => orderCount > 1;
+
+  /// Customers of the trip handled so far, in order.
+  final List<TripStop> stops;
+  int get stopsLeft => orderCount - stops.length;
+  int get deliveredCount => stops.where((s) => s.delivered).length;
+
+  /// Short line for order lists: area and phone, or the trip's size.
+  String get customerLabel => isTrip
+      ? '$orderCount طلبات • $vehicleLabel'
+      : '$zoneName • $customerPhone${vehicleType == 'car' ? ' • سيارة' : ''}';
 
   final String id,
       merchantId,
@@ -276,7 +382,17 @@ class Offer {
       deliveryFee = _int(r['delivery_fee']),
       distanceToMerchantKm =
           (r['distance_to_merchant_km'] as num?)?.toDouble() ?? 0,
+      vehicleType = r['vehicle_type'] ?? 'bike',
+      orderCount = _int(r['order_count'] ?? 1),
+      orderKind = r['order_kind'] ?? 'shop',
+      service = r['service'] ?? 'goods',
+      pickupName = r['pickup_name'] ?? '',
       expiresAt = _ts(r['expires_at']) ?? DateTime.now();
+
+  final String vehicleType;
+  final int orderCount;
+  final String orderKind, service, pickupName;
+  bool get isPersonal => orderKind == 'personal';
 
   final String id, orderId, status, merchantName, zoneName;
   final LatLngPoint? merchantLocation;
@@ -331,7 +447,8 @@ class WalletTx {
 /// Business settings set by the admin (table `settings`).
 class AppSettings {
   AppSettings.fromRow(DbRow? r)
-    : commissionPerOrder = (r?['commission_per_order'] as num?)?.toInt() ?? 250,
+    : raw = r ?? const {},
+      commissionPerOrder = (r?['commission_per_order'] as num?)?.toInt() ?? 250,
       minTopUp = (r?['min_top_up'] as num?)?.toInt() ?? 10000,
       offerTimeoutSec = (r?['offer_timeout_sec'] as num?)?.toInt() ?? 10,
       minDailyOnlineHours =
@@ -353,6 +470,9 @@ class AppSettings {
       qiCardNumber = r?['qi_card_number'] ?? '07808799567',
       autoApprove = r?['auto_approve'] != false,
       requireEmail = r?['require_email'] == true,
+      carExtraFee = (r?['car_extra_fee'] as num?)?.toInt() ?? 1000,
+      personalEnabled = r?['personal_enabled'] == true,
+      passengersEnabled = r?['passengers_enabled'] == true,
       feeBands =
           ((r?['fee_bands'] as List?) ??
                   const [
@@ -391,6 +511,27 @@ class AppSettings {
   /// Every account must add a verified email before using the app.
   final bool requireEmail;
 
+  /// A car order costs this much more than the same bike order.
+  final int carExtraFee;
+
+  /// Personal accounts and passenger trips (hidden until the admin
+  /// switches them on).
+  final bool personalEnabled, passengersEnabled;
+
+  /// The settings row as read from the database.
+  final DbRow raw;
+
+  /// The same settings with the commission and smallest top-up of a stuta
+  /// or Kia courier (bike and car follow the settings).
+  AppSettings withVehicle(VehicleType? v) =>
+      v == null || (v.code != 'stuta' && v.code != 'kia')
+      ? this
+      : AppSettings.fromRow({
+          ...raw,
+          'commission_per_order': v.commission,
+          'min_top_up': v.minTopUp,
+        });
+
   /// Numbers couriers send top-up money to.
   final String zainCashNumber, qiCardNumber;
   final List<({double maxKm, int fee})> feeBands;
@@ -402,6 +543,12 @@ class AppSettings {
       if (km <= b.maxKm) return b.fee;
     }
     return null;
+  }
+
+  /// Fee of one delivery with a bike or a car (same rule as order_fee).
+  int? feeForVehicle(double km, String vehicle) {
+    final f = feeFor(km);
+    return f == null ? null : f + (vehicle == 'car' ? carExtraFee : 0);
   }
 }
 
@@ -459,3 +606,60 @@ class TopUpRequest {
     _ => 'قيد المراجعة',
   };
 }
+
+/// A vehicle couriers can work with (table `vehicle_types`). Stuta and Kia
+/// stay hidden ([active] false) until the admin switches them on.
+class VehicleType {
+  VehicleType.fromRow(DbRow r)
+    : code = r['code'],
+      name = r['name'] ?? r['code'],
+      commission = _int(r['commission']),
+      minTopUp = _int(r['min_top_up']),
+      carriesGoods = r['carries_goods'] != false,
+      carriesPassengers = r['carries_passengers'] == true,
+      takesShopOrders = r['takes_shop_orders'] == true,
+      active = r['active'] != false,
+      sort = _int(r['sort']),
+      dispatchKm = (r['dispatch_km'] as num?)?.toDouble(),
+      feeBands = [
+        for (final b in (r['fee_bands'] as List? ?? const []))
+          (
+            maxKm: (b['max_km'] as num).toDouble(),
+            fee: (b['fee'] as num).toInt(),
+          ),
+      ];
+
+  final String code, name;
+  final int commission, minTopUp, sort;
+
+  /// Search distance for personal requests (null = the general setting).
+  final double? dispatchKm;
+  final bool carriesGoods, carriesPassengers, takesShopOrders, active;
+  final List<({double maxKm, int fee})> feeBands;
+
+  /// Personal trip price for [km], same rule as the server; null = too far.
+  int? feeFor(double km) {
+    final sorted = [...feeBands]..sort((a, b) => a.maxKm.compareTo(b.maxKm));
+    for (final b in sorted) {
+      if (km <= b.maxKm) return b.fee;
+    }
+    return null;
+  }
+
+  /// What the vehicle is for, in a few words.
+  String get description => switch (code) {
+    'bike' => 'طلبات المحلات والأغراض الصغيرة',
+    'car' => 'طلبات المحلات وأغراض متوسطة',
+    'stuta' => 'نقل أغراض صغيرة ومتوسطة',
+    'kia' => 'حمل ثقيل حتى 5 طن',
+    _ => '',
+  };
+
+  /// Only shops' vehicles (bike, car) vs personal-only (stuta, kia).
+  bool get personalOnly => !takesShopOrders;
+
+  /// Papers beyond the ID: a bike needs none.
+  bool get needsPapers => code != 'bike';
+}
+
+const vehicleEmoji = {'bike': '🏍️', 'car': '🚗', 'stuta': '🛺', 'kia': '🚚'};

@@ -71,6 +71,10 @@ class _SettingsFormState extends State<_SettingsForm> {
       'شارة المندوب المميز: عدد الطلبات المسلّمة خلال 30 يوماً',
       _c(widget.settings.badgeCourierOrders),
     ),
+    'car_extra_fee': (
+      'زيادة أجرة السيارة على الدراجة لكل طلب (دينار)',
+      _c(widget.settings.carExtraFee),
+    ),
     'badge_merchant_orders': (
       'شارة المحل المميز: عدد الطلبات المسلّمة خلال 30 يوماً',
       _c(widget.settings.badgeMerchantOrders),

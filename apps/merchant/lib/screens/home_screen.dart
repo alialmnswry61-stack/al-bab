@@ -237,7 +237,7 @@ class _OrderList extends StatelessWidget {
       itemBuilder: (context, i) {
         final o = orders[i];
         return ListTile(
-          title: Text('${o.zoneName} • ${o.customerPhone}'),
+          title: Text(o.customerLabel),
           subtitle: Text(
             '${orderStatusLabel(o.status)}\n${formatDateTime(o.createdAt)}',
           ),
