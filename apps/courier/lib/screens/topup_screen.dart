@@ -6,8 +6,13 @@ import 'package:material_ui/material_ui.dart';
 /// Wallet top-up: choose Zain Cash or Qi Card, send the money to the shown
 /// number, upload the transfer receipt; the administration then credits it.
 class TopUpScreen extends StatefulWidget {
-  const TopUpScreen({super.key, required this.courierId});
+  const TopUpScreen({
+    super.key,
+    required this.courierId,
+    this.vehicleType = 'bike',
+  });
   final String courierId;
+  final String vehicleType;
 
   @override
   State<TopUpScreen> createState() => _TopUpScreenState();
@@ -18,6 +23,9 @@ class _TopUpScreenState extends State<TopUpScreen> {
   final _amount = TextEditingController();
   XFile? _receipt;
   bool _amountSet = false;
+  late final _settings = AlBabApi.instance.settingsForVehicle(
+    widget.vehicleType,
+  );
 
   Future<void> _pick(ImageSource source) async {
     final x = await ImagePicker().pickImage(
@@ -84,7 +92,7 @@ class _TopUpScreenState extends State<TopUpScreen> {
     return Scaffold(
       appBar: AppBar(title: const Text('شحن المحفظة')),
       body: StreamBuilder<AppSettings>(
-        stream: AlBabApi.instance.settings(),
+        stream: _settings,
         builder: (context, snap) {
           final s = snap.data ?? AppSettings.fromRow(null);
           if (!_amountSet && snap.hasData) {

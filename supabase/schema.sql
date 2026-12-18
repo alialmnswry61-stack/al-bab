@@ -147,7 +147,48 @@ create table if not exists zones (
 alter table settings add column if not exists car_extra_fee int not null default 1000;
 alter table couriers add column if not exists vehicle_type text not null default 'bike';
 alter table couriers drop constraint if exists couriers_vehicle_type_check;
-alter table couriers add constraint couriers_vehicle_type_check check (vehicle_type in ('bike', 'car'));
+alter table couriers add constraint couriers_vehicle_type_check check (vehicle_type in ('bike', 'car', 'stuta', 'kia'));
+alter table couriers add column if not exists vehicle_capacity text;            -- e.g. "5 طن" for a Kia
+
+-- ---------- Personal accounts, stuta and Kia (2026-12-17) ----------
+-- A personal account (in the shop app) asks for a courier to carry its own
+-- things from one place to another. Stuta (tuk-tuk) and Kia (5-ton truck)
+-- serve personal accounts only. All of it stays hidden in the apps until
+-- the admin switches it on: settings.personal_enabled and each vehicle's
+-- `active`. Bike and car are always on and take the shops' orders.
+--   commission / min_top_up: for stuta and Kia (bike and car follow settings).
+--   fee_bands: price of a personal trip by pickup -> drop-off distance.
+--   dispatch_km: search hexagon for personal requests (null = settings).
+create table if not exists vehicle_types (
+  code text primary key,
+  name text not null,
+  commission int not null check (commission >= 0),
+  min_top_up int not null check (min_top_up >= 0),
+  carries_goods boolean not null default true,
+  carries_passengers boolean not null default false,
+  takes_shop_orders boolean not null default false,
+  fee_bands jsonb not null,
+  active boolean not null default true,
+  sort int not null default 0,
+  dispatch_km numeric
+);
+insert into vehicle_types (code, name, commission, min_top_up, carries_passengers, takes_shop_orders, fee_bands, active, sort, dispatch_km)
+values
+  ('bike', 'دراجة', 250, 10000, false, true,
+   '[{"max_km":3,"fee":2000},{"max_km":6,"fee":3000},{"max_km":10,"fee":4000},{"max_km":15,"fee":5000},{"max_km":25,"fee":7000},{"max_km":40,"fee":10000},{"max_km":60,"fee":15000}]', true, 1, null),
+  ('car', 'سيارة', 250, 10000, true, true,
+   '[{"max_km":3,"fee":3000},{"max_km":6,"fee":4000},{"max_km":10,"fee":5000},{"max_km":15,"fee":6000},{"max_km":25,"fee":8000},{"max_km":40,"fee":11000},{"max_km":60,"fee":16000}]', true, 2, 8),
+  ('stuta', 'ستوتة', 500, 15000, false, false,
+   '[{"max_km":3,"fee":5000},{"max_km":6,"fee":7000},{"max_km":10,"fee":10000},{"max_km":15,"fee":12000},{"max_km":25,"fee":15000},{"max_km":40,"fee":20000}]', false, 3, 8),
+  ('kia', 'كيا حمل', 1000, 25000, false, false,
+   '[{"max_km":3,"fee":15000},{"max_km":6,"fee":20000},{"max_km":10,"fee":25000},{"max_km":15,"fee":30000},{"max_km":25,"fee":40000},{"max_km":40,"fee":50000},{"max_km":60,"fee":65000}]', false, 4, 15)
+on conflict (code) do nothing;
+alter table settings add column if not exists personal_enabled boolean not null default false;
+-- Passenger trips (car only) are built but hidden until switched on.
+alter table settings add column if not exists passengers_enabled boolean not null default false;
+alter table merchants add column if not exists account_type text not null default 'business';
+alter table merchants drop constraint if exists merchants_account_type_check;
+alter table merchants add constraint merchants_account_type_check check (account_type in ('business', 'personal'));
 -- A car's papers: plate number, driving licence (إجازة السوق), registration
 -- (السنوية) and a photo of the car showing the plate.
 alter table couriers add column if not exists vehicle_plate text;
@@ -201,7 +242,19 @@ create index if not exists orders_searching_idx on orders (round_expires_at) whe
 -- Bike or car, chosen by the shop.
 alter table orders add column if not exists vehicle_type text not null default 'bike';
 alter table orders drop constraint if exists orders_vehicle_type_check;
-alter table orders add constraint orders_vehicle_type_check check (vehicle_type in ('bike', 'car'));
+alter table orders add constraint orders_vehicle_type_check check (vehicle_type in ('bike', 'car', 'stuta', 'kia'));
+-- Personal requests (order_kind = personal): merchant_* holds the person who
+-- asked and the pickup point; zone_* is the drop-off; delivery_fee is the
+-- trip price the customer pays the courier in cash at loading.
+alter table orders add column if not exists order_kind text not null default 'shop';
+alter table orders drop constraint if exists orders_order_kind_check;
+alter table orders add constraint orders_order_kind_check check (order_kind in ('shop', 'personal'));
+alter table orders add column if not exists service text not null default 'goods';
+alter table orders drop constraint if exists orders_service_check;
+alter table orders add constraint orders_service_check check (service in ('goods', 'passengers'));
+alter table orders add column if not exists passengers int;
+alter table orders add column if not exists pickup_name text not null default '';
+alter table orders add column if not exists pickup_address text not null default '';
 -- Several orders in one trip: the courier takes order_count orders from the
 -- shop at once and delivers them one by one. The customers' places are not
 -- known in advance: at each customer the courier saves where they are, and
@@ -234,6 +287,9 @@ create table if not exists offers (
 create index if not exists offers_courier_idx on offers (courier_id, status);
 alter table offers add column if not exists vehicle_type text not null default 'bike';
 alter table offers add column if not exists order_count int not null default 1;
+alter table offers add column if not exists order_kind text not null default 'shop';
+alter table offers add column if not exists service text not null default 'goods';
+alter table offers add column if not exists pickup_name text not null default '';
 
 create table if not exists wallet_transactions (
   id uuid primary key default gen_random_uuid(),
@@ -375,6 +431,32 @@ language sql stable as $$
   select fee_for_distance(km) + case when vehicle = 'car' then (select car_extra_fee from settings where id = 1) else 0 end
 $$;
 
+-- Commission per order and smallest top-up for a vehicle: bike and car
+-- follow the settings; stuta and Kia have their own.
+create or replace function vehicle_commission(v text) returns int
+language sql stable as $$
+  select case when v in ('stuta', 'kia')
+              then coalesce((select commission from vehicle_types where code = v), s.commission_per_order)
+              else s.commission_per_order end
+  from settings s where s.id = 1
+$$;
+create or replace function vehicle_min_top_up(v text) returns int
+language sql stable as $$
+  select case when v in ('stuta', 'kia')
+              then coalesce((select min_top_up from vehicle_types where code = v), s.min_top_up)
+              else s.min_top_up end
+  from settings s where s.id = 1
+$$;
+-- Price of a personal trip of `km` with vehicle v; null = too far.
+create or replace function vehicle_fee(v text, km double precision) returns int
+language sql stable as $$
+  select (b->>'fee')::int
+  from vehicle_types t, jsonb_array_elements(t.fee_bands) b
+  where t.code = v and km <= (b->>'max_km')::numeric
+  order by (b->>'max_km')::numeric
+  limit 1
+$$;
+
 create or replace function baghdad_day(t timestamptz) returns date
 language sql immutable as $$ select (t at time zone 'Asia/Baghdad')::date $$;
 
@@ -495,10 +577,11 @@ begin
   insert into profiles (id, role) values (uid, 'merchant') on conflict (id) do nothing;
   select case when auto_approve then 'active' else 'pending' end into st from settings where id = 1;
   insert into merchants (id, name, category, phone, address, lat, lng, photo_path, status, status_note,
-                         reviewed, approved_at, email)
+                         reviewed, approved_at, email, account_type)
   values (uid, left(trim(p_name), 80), p_category, account_phone(), left(coalesce(p_address, ''), 200),
-          p_lat, p_lng, p_photo_path, st, '', false, case when st = 'active' then now() end, account_email())
-  on conflict (id) do update set name = excluded.name, category = excluded.category,
+          p_lat, p_lng, p_photo_path, st, '', false, case when st = 'active' then now() end, account_email(),
+          'business')
+  on conflict (id) do update set name = excluded.name, category = excluded.category, account_type = 'business',
     address = excluded.address, lat = excluded.lat, lng = excluded.lng, photo_path = excluded.photo_path,
     status = excluded.status, status_note = '', reviewed = false,
     approved_at = coalesce(merchants.approved_at, excluded.approved_at);
@@ -506,6 +589,35 @@ begin
     perform post_system_message(uid, 'أهلاً بك في QWK! تم تفعيل حسابك ويمكنك طلب مندوب الآن. ستراجع الإدارة معلوماتك لاحقاً.');
   end if;
   return st;
+end $$;
+
+-- Personal account in the shop app: name only (phone comes from the login).
+-- Active at once; it can only ask for couriers for itself. Only while the
+-- admin has personal accounts switched on.
+create or replace function register_personal(p_name text) returns text
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := auth.uid();
+begin
+  if uid is null then perform fail('يجب تسجيل الدخول'); end if;
+  if not (select personal_enabled from settings where id = 1) then
+    perform fail('الحساب الشخصي غير متاح حالياً');
+  end if;
+  if exists (select 1 from profiles where id = uid and role <> 'merchant') then
+    perform fail('هذا الرقم مسجل بنوع حساب آخر');
+  end if;
+  if exists (select 1 from merchants where id = uid and account_type = 'business') then
+    perform fail('هذا الرقم مسجل كحساب تجاري');
+  end if;
+  if coalesce(trim(p_name), '') = '' then perform fail('اكتب اسمك'); end if;
+  insert into profiles (id, role) values (uid, 'merchant') on conflict (id) do nothing;
+  -- lat/lng: centre of Najaf; every request has its own pickup point.
+  insert into merchants (id, name, category, phone, address, lat, lng, status, status_note,
+                         reviewed, approved_at, email, account_type)
+  values (uid, left(trim(p_name), 80), 'personal', account_phone(), '', 31.9961, 44.3147, 'active', '',
+          false, now(), account_email(), 'personal')
+  on conflict (id) do update set name = excluded.name;
+  perform post_system_message(uid, 'أهلاً بك في QWK! يمكنك الآن طلب مندوب لنقل أغراضك.');
+  return 'active';
 end $$;
 
 create or replace function courier_pledge() returns text language sql immutable as $$
@@ -519,6 +631,8 @@ drop function if exists register_courier(text, text, text, text, text, text, boo
 drop function if exists create_order(uuid, text, int, text, text, text);
 drop function if exists create_order(uuid, text, int, text, text, text, int);
 drop function if exists register_courier(text, text, text, text, text, text, boolean, text, text, text, text[], jsonb, text);
+drop function if exists register_courier(text, text, text, text, text, text, boolean, text, text, text, text[], jsonb, text, text, text, text, text, text);
+drop function if exists set_courier_vehicle(uuid, text);
 
 -- Card numbers typed in Arabic or English digits, without spaces or dashes.
 create or replace function normalize_doc_number(p text) returns text language sql immutable as $$
@@ -545,7 +659,8 @@ create or replace function register_courier(p_name text, p_national_id_front_pat
                                             p_vehicle_plate text default null,
                                             p_driving_licence_path text default null,
                                             p_vehicle_registration_path text default null,
-                                            p_vehicle_photo_path text default null)
+                                            p_vehicle_photo_path text default null,
+                                            p_vehicle_capacity text default null)
 returns text language plpgsql security definer set search_path = public as $$
 declare uid uuid := auth.uid(); existing text; ref couriers%rowtype; st text;
   vt text := coalesce(nullif(trim(p_vehicle_type), ''), 'bike');
@@ -578,14 +693,17 @@ begin
           and storage_path_ok(p_selfie_path) and storage_path_ok(p_signature_path)) then
     perform fail('أكمل كل الصور والتوقيع');
   end if;
-  -- A bike needs nothing more; a car needs its papers and plate number.
-  if vt not in ('bike', 'car') then perform fail('اختر دراجة أو سيارة'); end if;
-  if vt = 'car' then
+  -- A bike needs nothing more; a car, stuta or Kia needs its papers and
+  -- plate number. Stuta and Kia only while the admin has them switched on.
+  if not exists (select 1 from vehicle_types where code = vt and active) then
+    perform fail('اختر نوع العجلة');
+  end if;
+  if vt <> 'bike' then
     if not (storage_path_ok(p_driving_licence_path) and storage_path_ok(p_vehicle_registration_path)
             and storage_path_ok(p_vehicle_photo_path)) then
-      perform fail('صوّر إجازة السوق والسنوية وصورة السيارة');
+      perform fail('صوّر إجازة السوق والسنوية وصورة العجلة');
     end if;
-    if plate is null then perform fail('اكتب رقم لوحة السيارة'); end if;
+    if plate is null then perform fail('اكتب رقم لوحة العجلة'); end if;
   end if;
   if cardinality(coalesce(p_doc_hashes, '{}')) > cardinality(hashes) then
     perform fail('صورت نفس الصورة أكثر من مرة. صوّر كل وجه من البطاقات على حدة');
@@ -613,22 +731,23 @@ begin
                         national_id_number, residence_card_number, doc_hashes,
                         status, status_note, reviewed, approved_at, email, doc_check,
                         vehicle_type, vehicle_plate, driving_licence_path, vehicle_registration_path,
-                        vehicle_photo_path)
+                        vehicle_photo_path, vehicle_capacity)
   values (uid, left(trim(p_name), 80), account_phone(), p_national_id_front_path, p_national_id_back_path,
           p_residence_card_path, p_residence_card_back_path, p_selfie_path, p_signature_path,
           'أنا ' || left(trim(p_name), 80) || ' ' || courier_pledge(),
           ref.id, ref.name, ref.phone, nid, rid, hashes,
           st, '', false, case when st = 'active' then now() end, account_email(),
           coalesce(p_doc_check, '{}'),
-          vt, case when vt = 'car' then plate end,
-          case when vt = 'car' then p_driving_licence_path end,
-          case when vt = 'car' then p_vehicle_registration_path end,
-          case when vt = 'car' then p_vehicle_photo_path end)
+          vt, case when vt <> 'bike' then plate end,
+          case when vt <> 'bike' then p_driving_licence_path end,
+          case when vt <> 'bike' then p_vehicle_registration_path end,
+          case when vt <> 'bike' then p_vehicle_photo_path end,
+          case when vt = 'kia' then nullif(left(trim(coalesce(p_vehicle_capacity, '')), 30), '') end)
   on conflict (id) do update set name = excluded.name, doc_check = excluded.doc_check,
     vehicle_type = excluded.vehicle_type, vehicle_plate = excluded.vehicle_plate,
     driving_licence_path = excluded.driving_licence_path,
     vehicle_registration_path = excluded.vehicle_registration_path,
-    vehicle_photo_path = excluded.vehicle_photo_path,
+    vehicle_photo_path = excluded.vehicle_photo_path, vehicle_capacity = excluded.vehicle_capacity,
     national_id_front_path = excluded.national_id_front_path,
     national_id_back_path = excluded.national_id_back_path,
     residence_card_path = excluded.residence_card_path,
@@ -700,6 +819,7 @@ declare
   o orders%rowtype;
   r int;
   max_ring int;
+  hex_km numeric;
   offered uuid[];
 begin
   select * into s from settings where id = 1;
@@ -714,7 +834,11 @@ begin
   end if;
 
   -- Rings needed to cover the hexagon's corners.
-  max_ring := ceil(s.dispatch_hex_km / 0.9 / 1.5)::int + 1;
+  -- Personal requests for a car, stuta or Kia search farther (fewer of them).
+  hex_km := case when o.order_kind = 'personal'
+                 then coalesce((select dispatch_km from vehicle_types where code = o.vehicle_type), s.dispatch_hex_km)
+                 else s.dispatch_hex_km end;
+  max_ring := ceil(hex_km / 0.9 / 1.5)::int + 1;
   r := o.dispatch_round + 1;
   while r <= max_ring loop
     with chosen as (
@@ -722,19 +846,20 @@ begin
       from couriers c, hex_offset_km(o.merchant_lat, o.merchant_lng, c.lat, c.lng) h
       where c.status = 'active' and c.online and c.active_order_id is null
         and c.vehicle_type = o.vehicle_type
-        and c.balance >= s.commission_per_order * o.order_count
+        and c.balance >= vehicle_commission(c.vehicle_type) * o.order_count
         and c.last_seen_at > now() - interval '3 minutes'
         and c.lat is not null
         and not (c.id = any (o.offered_to))
-        and in_dispatch_hex(h.x, h.y, s.dispatch_hex_km)
+        and in_dispatch_hex(h.x, h.y, hex_km)
         and hex_ring(h.x, h.y) = r
     ), ins as (
       insert into offers (order_id, courier_id, expires_at, distance_to_merchant_km, merchant_name,
                           merchant_lat, merchant_lng, zone_name, items_price, delivery_fee,
-                          vehicle_type, order_count)
+                          vehicle_type, order_count, order_kind, service, pickup_name)
       select o.id, chosen.id, now() + make_interval(secs => s.offer_timeout_sec),
              round(chosen.km::numeric, 1), o.merchant_name, o.merchant_lat, o.merchant_lng,
-             o.zone_name, o.items_price, o.delivery_fee, o.vehicle_type, o.order_count
+             o.zone_name, o.items_price, o.delivery_fee, o.vehicle_type, o.order_count,
+             o.order_kind, o.service, o.pickup_name
       from chosen
       on conflict (order_id, courier_id) do nothing
       returning courier_id
@@ -790,6 +915,7 @@ declare uid uuid := require_role('merchant'); m merchants%rowtype; z zones%rowty
 begin
   select * into m from merchants where id = uid;
   if m.status is distinct from 'active' then perform fail('الحساب غير مفعّل من الإدارة'); end if;
+  if m.account_type = 'personal' then perform fail('الحساب الشخصي يطلب مندوباً من شاشة "اطلب مندوب"'); end if;
   if vt not in ('bike', 'car') then perform fail('اختر دراجة أو سيارة'); end if;
   if cnt < 1 or cnt > 10 then perform fail('عدد الطلبات من 1 إلى 10'); end if;
   if p_receipt_photo_path is not null and not storage_path_ok(p_receipt_photo_path) then
@@ -836,6 +962,66 @@ begin
   return new_id;
 end $$;
 
+-- Personal request ("اطلب مندوب"): from a pickup area (or an exact point)
+-- to a drop-off area, with the chosen vehicle. The price comes from the
+-- vehicle's bands; the customer pays it to the courier in cash at loading.
+-- p_service = passengers only once the admin enables passenger trips.
+create or replace function create_personal_order(p_pickup_zone uuid, p_dropoff_zone uuid, p_vehicle text,
+                                                 p_pickup_address text default '',
+                                                 p_dropoff_address text default '',
+                                                 p_receiver_phone text default null,
+                                                 p_notes text default '',
+                                                 p_pickup_lat double precision default null,
+                                                 p_pickup_lng double precision default null,
+                                                 p_service text default 'goods',
+                                                 p_passengers int default null)
+returns uuid language plpgsql security definer set search_path = public as $$
+declare uid uuid := require_role('merchant'); m merchants%rowtype; pz zones%rowtype; dz zones%rowtype;
+        v vehicle_types%rowtype; plat double precision; plng double precision; km double precision;
+        fee int; phone text; new_id uuid; svc text := coalesce(p_service, 'goods');
+begin
+  select * into m from merchants where id = uid;
+  if m.status is distinct from 'active' then perform fail('الحساب غير مفعّل'); end if;
+  if m.account_type <> 'personal' then perform fail('هذه الشاشة للحسابات الشخصية'); end if;
+  if not (select personal_enabled from settings where id = 1) then
+    perform fail('طلب المندوب الشخصي متوقف حالياً');
+  end if;
+  select * into v from vehicle_types where code = p_vehicle and active;
+  if not found then perform fail('اختر نوع العجلة'); end if;
+  if svc not in ('goods', 'passengers') then perform fail('نوع الخدمة غير صحيح'); end if;
+  if svc = 'passengers' then
+    if not (select passengers_enabled from settings where id = 1) then perform fail('نقل الركاب غير متاح حالياً'); end if;
+    if not v.carries_passengers then perform fail('هذه العجلة لا تنقل ركاباً'); end if;
+    if coalesce(p_passengers, 0) < 1 or p_passengers > 6 then perform fail('اكتب عدد الركاب'); end if;
+  elsif not v.carries_goods then perform fail('هذه العجلة لا تنقل أغراضاً');
+  end if;
+  select * into pz from zones where id = p_pickup_zone and active;
+  if not found then perform fail('اختر منطقة الاستلام'); end if;
+  select * into dz from zones where id = p_dropoff_zone and active;
+  if not found then perform fail('اختر منطقة التوصيل'); end if;
+  plat := coalesce(p_pickup_lat, pz.lat); plng := coalesce(p_pickup_lng, pz.lng);
+  if distance_km(plat, plng, pz.lat, pz.lng) > 15 then perform fail('موقع الاستلام بعيد عن المنطقة المختارة'); end if;
+  km := distance_km(plat, plng, dz.lat, dz.lng);
+  fee := vehicle_fee(v.code, km);
+  if fee is null then perform fail('المسافة أبعد من نطاق ' || v.name); end if;
+  phone := coalesce(normalize_phone(p_receiver_phone), m.phone);
+  if coalesce(trim(p_receiver_phone), '') <> '' and normalize_phone(p_receiver_phone) is null then
+    perform fail('رقم المستلم غير صحيح');
+  end if;
+
+  insert into orders (merchant_id, merchant_name, merchant_phone, merchant_lat, merchant_lng,
+                      customer_phone, customer_address, zone_id, zone_name, zone_lat, zone_lng,
+                      distance_km, items_price, delivery_fee, notes,
+                      order_kind, vehicle_type, service, passengers, pickup_name, pickup_address)
+  values (uid, m.name, m.phone, plat, plng, phone, left(coalesce(p_dropoff_address, ''), 300),
+          dz.id, dz.name, dz.lat, dz.lng, round(km::numeric, 1), 0, fee, left(coalesce(p_notes, ''), 500),
+          'personal', v.code, svc, case when svc = 'passengers' then p_passengers end,
+          pz.name, left(coalesce(p_pickup_address, ''), 300))
+  returning id into new_id;
+  perform run_dispatch_round(new_id);
+  return new_id;
+end $$;
+
 create or replace function retry_dispatch(p_order uuid) returns void
 language plpgsql security definer set search_path = public as $$
 declare uid uuid := require_role('merchant');
@@ -863,7 +1049,7 @@ begin
   if f.status <> 'pending' or f.expires_at + interval '1 second' < now() then perform fail('انتهى وقت العرض'); end if;
   if c.status <> 'active' then perform fail('الحساب غير مفعّل من الإدارة'); end if;
   if c.active_order_id is not null then perform fail('لديك طلب قيد التوصيل'); end if;
-  if c.balance < s.commission_per_order * o.order_count then
+  if c.balance < vehicle_commission(c.vehicle_type) * o.order_count then
     perform fail(case when o.order_count > 1
                       then 'رصيدك لا يكفي عمولة ' || o.order_count || ' طلبات، اشحن محفظتك'
                       else 'رصيدك غير كافٍ، اشحن محفظتك' end);
@@ -896,21 +1082,22 @@ end $$;
 -- Delivered: the commission is deducted from the wallet now. Returns the new balance.
 create or replace function mark_delivered(p_order uuid) returns int
 language plpgsql security definer set search_path = public as $$
-declare uid uuid := require_role('courier'); s settings%rowtype; bal int;
+declare uid uuid := require_role('courier'); s settings%rowtype; bal int; cm int;
 begin
   select * into s from settings where id = 1;
   if exists (select 1 from orders where id = p_order and order_count > 1) then
     perform fail('سلّم الطلبات واحداً واحداً من زر "سلّمت طلب زبون"');
   end if;
-  update orders set status = 'delivered', commission = s.commission_per_order, delivered_at = now(), updated_at = now()
+  cm := vehicle_commission((select vehicle_type from couriers where id = uid));
+  update orders set status = 'delivered', commission = cm, delivered_at = now(), updated_at = now()
   where id = p_order and courier_id = uid and status = 'picked_up';
   if not found then perform fail('لا يمكن تنفيذ هذه الخطوة الآن'); end if;
 
-  update couriers set balance = balance - s.commission_per_order, active_order_id = null
+  update couriers set balance = balance - cm, active_order_id = null
   where id = uid returning balance into bal;
   insert into wallet_transactions (courier_id, type, amount, balance_after, order_id)
-  values (uid, 'commission', -s.commission_per_order, bal, p_order);
-  if bal < s.commission_per_order then update couriers set online = false where id = uid; end if;
+  values (uid, 'commission', -cm, bal, p_order);
+  if bal < cm then update couriers set online = false where id = uid; end if;
   return bal;
 end $$;
 
@@ -921,7 +1108,7 @@ declare uid uuid := require_role('courier');
 begin
   if coalesce(trim(p_reason), '') = '' then perform fail('اكتب سبب الرفض'); end if;
   update orders set status = 'refused', refusal_reason = left(trim(p_reason), 300), refused_at = now(), updated_at = now()
-  where id = p_order and courier_id = uid and status = 'picked_up' and order_count = 1;
+  where id = p_order and courier_id = uid and status = 'picked_up' and order_count = 1 and order_kind = 'shop';
   if not found then perform fail('لا يمكن تنفيذ هذه الخطوة الآن'); end if;
 end $$;
 
@@ -1080,7 +1267,7 @@ begin
   select * into s from settings where id = 1;
   select * into c from couriers where id = uid for update;
   if c.status <> 'active' then perform fail('الحساب غير مفعّل من الإدارة'); end if;
-  if p_online and c.balance < s.commission_per_order and c.active_order_id is null then
+  if p_online and c.balance < vehicle_commission(c.vehicle_type) and c.active_order_id is null then
     update couriers set online = false where id = uid;
     perform fail('رصيدك نفد، اشحن محفظتك لتعمل');
   end if;
@@ -1170,7 +1357,7 @@ begin
       update couriers set balance = balance - s.fine_amount where id = c.id returning balance into bal;
       insert into wallet_transactions (courier_id, type, amount, balance_after, note)
       values (c.id, 'fine', -s.fine_amount, bal, 'غرامة قلة ساعات العمل (' || d || ')');
-      if bal < s.commission_per_order then update couriers set online = false where id = c.id; end if;
+      if bal < vehicle_commission(c.vehicle_type) then update couriers set online = false where id = c.id; end if;
     end if;
     update activity_days set reviewed = true, warned = true, fined = (cnt >= s.warnings_before_fine)
     where courier_id = c.id and day = d;
@@ -1341,24 +1528,50 @@ begin
   where id = p_id;
 end $$;
 
--- Admin changes a courier's vehicle (bike or car); not during an order.
-create or replace function set_courier_vehicle(p_courier uuid, p_vehicle text) returns void
+-- Admin moves a courier to another vehicle (after checking the papers);
+-- not during an order.
+create or replace function set_courier_vehicle(p_courier uuid, p_vehicle text, p_plate text default null)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  perform require_role('admin');
+  if not exists (select 1 from vehicle_types where code = p_vehicle) then perform fail('نوع العجلة غير موجود'); end if;
+  update couriers set vehicle_type = p_vehicle,
+    vehicle_plate = coalesce(nullif(trim(p_plate), ''), vehicle_plate)
+  where id = p_courier and active_order_id is null;
+  if not found then perform fail('لا يمكن التغيير والمندوب في طلب'); end if;
+end $$;
+
+-- Admin edits a vehicle type: shown or hidden (stuta, Kia), commission and
+-- smallest top-up (stuta, Kia), prices of personal trips, search area.
+create or replace function update_vehicle_type(p_code text, p jsonb) returns void
 language plpgsql security definer set search_path = public as $$
 begin
   perform require_role('admin');
-  if p_vehicle not in ('bike', 'car') then perform fail('اختر دراجة أو سيارة'); end if;
-  update couriers set vehicle_type = p_vehicle where id = p_courier and active_order_id is null;
-  if not found then perform fail('لا يمكن التغيير والمندوب في طلب'); end if;
+  update vehicle_types set
+    name = coalesce(nullif(trim(p->>'name'), ''), name),
+    commission = coalesce((p->>'commission')::int, commission),
+    min_top_up = coalesce((p->>'min_top_up')::int, min_top_up),
+    fee_bands = coalesce(p->'fee_bands', fee_bands),
+    dispatch_km = case when p ? 'dispatch_km' then nullif((p->>'dispatch_km')::numeric, 0) else dispatch_km end,
+    -- Bike and car always stay on: the shops depend on them.
+    active = case when code in ('bike', 'car') then true else coalesce((p->>'active')::boolean, active) end
+  where code = p_code;
+  if not found then perform fail('نوع العجلة غير موجود'); end if;
+  if exists (select 1 from vehicle_types where code = p_code and
+             (jsonb_typeof(fee_bands) <> 'array' or jsonb_array_length(fee_bands) = 0
+              or commission < 0 or min_top_up < 0)) then
+    perform fail('قيمة غير صحيحة');
+  end if;
 end $$;
 
 -- Admin records a top-up after receiving the money (cash, Zain Cash, Qi Card).
 create or replace function top_up_wallet(p_courier uuid, p_amount int, p_method text, p_reference text default '')
 returns int language plpgsql security definer set search_path = public as $$
-declare admin_id uuid := require_role('admin'); s settings%rowtype; bal int;
+declare admin_id uuid := require_role('admin'); bal int;
+        mn int := vehicle_min_top_up((select vehicle_type from couriers where id = p_courier));
 begin
-  select * into s from settings where id = 1;
-  if p_amount is null or p_amount < s.min_top_up then
-    perform fail('أقل مبلغ للشحن هو ' || s.min_top_up || ' دينار');
+  if p_amount is null or p_amount < mn then
+    perform fail('أقل مبلغ للشحن هو ' || mn || ' دينار');
   end if;
   if p_method not in ('cash', 'zain_cash', 'qi_card') then perform fail('طريقة الدفع غير صحيحة'); end if;
   update couriers set balance = balance + p_amount where id = p_courier returning balance into bal;
@@ -1381,7 +1594,9 @@ begin
   if not found then perform fail('المندوب غير موجود'); end if;
   insert into wallet_transactions (courier_id, type, amount, balance_after, note, created_by)
   values (p_courier, 'adjustment', p_amount, bal, left(trim(p_note), 300), admin_id);
-  if bal < s.commission_per_order then update couriers set online = false where id = p_courier; end if;
+  if bal < vehicle_commission((select vehicle_type from couriers where id = p_courier)) then
+    update couriers set online = false where id = p_courier;
+  end if;
   return bal;
 end $$;
 
@@ -1408,7 +1623,9 @@ begin
     require_email = coalesce((p->>'require_email')::boolean, require_email),
     badge_courier_orders = coalesce((p->>'badge_courier_orders')::int, badge_courier_orders),
     badge_merchant_orders = coalesce((p->>'badge_merchant_orders')::int, badge_merchant_orders),
-    car_extra_fee = coalesce((p->>'car_extra_fee')::int, car_extra_fee)
+    car_extra_fee = coalesce((p->>'car_extra_fee')::int, car_extra_fee),
+    personal_enabled = coalesce((p->>'personal_enabled')::boolean, personal_enabled),
+    passengers_enabled = coalesce((p->>'passengers_enabled')::boolean, passengers_enabled)
   where id = 1;
   if exists (select 1 from settings where commission_per_order < 0 or min_top_up < 0 or offer_timeout_sec < 3
              or min_daily_online_hours < 0 or warnings_before_fine < 1 or fine_amount < 0
@@ -1547,12 +1764,12 @@ end $$;
 -- Courier: "I sent the money, here is the receipt".
 create or replace function request_top_up(p_method text, p_amount int, p_receipt_path text) returns uuid
 language plpgsql security definer set search_path = public as $$
-declare uid uuid := require_role('courier'); s settings%rowtype; new_id uuid;
+declare uid uuid := require_role('courier'); new_id uuid;
+        mn int := vehicle_min_top_up((select vehicle_type from couriers where id = uid));
 begin
-  select * into s from settings where id = 1;
   if p_method not in ('zain_cash', 'qi_card') then perform fail('اختر طريقة الدفع'); end if;
-  if p_amount is null or p_amount < s.min_top_up then
-    perform fail('أقل مبلغ للشحن هو ' || s.min_top_up || ' دينار');
+  if p_amount is null or p_amount < mn then
+    perform fail('أقل مبلغ للشحن هو ' || mn || ' دينار');
   end if;
   if not storage_path_ok(p_receipt_path) then perform fail('ارفع صورة وصل الإرسال'); end if;
   if (select count(*) from topup_requests where courier_id = uid and status = 'pending') >= 3 then
@@ -1619,6 +1836,9 @@ alter table wallet_transactions enable row level security;
 alter table activity_days enable row level security;
 alter table messages enable row level security;
 alter table topup_requests enable row level security;
+alter table vehicle_types enable row level security;
+drop policy if exists read_vehicle_types on vehicle_types;
+create policy read_vehicle_types on vehicle_types for select to authenticated using (true);
 
 drop policy if exists read_topups on topup_requests;
 create policy read_topups on topup_requests for select to authenticated using (courier_id = auth.uid() or is_admin());
@@ -1687,3 +1907,13 @@ revoke execute on function post_system_message(uuid, text) from public, anon, au
 -- Used on the login screen before signing in.
 grant execute on function login_email(text, text) to anon, authenticated;
 grant execute on function phone_registered(text) to anon, authenticated;
+
+-- Live updates for vehicle types (shown/hidden by the admin) without
+-- re-running platform.sql.
+do $$ begin
+  if exists (select 1 from pg_publication where pubname = 'supabase_realtime')
+     and not exists (select 1 from pg_publication_tables where pubname = 'supabase_realtime'
+                     and schemaname = 'public' and tablename = 'vehicle_types') then
+    alter publication supabase_realtime add table public.vehicle_types;
+  end if;
+end $$;

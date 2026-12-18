@@ -62,7 +62,13 @@ class _OfferCardState extends State<OfferCard> {
       try {
         await api.rpc('accept_offer', {'p_order': widget.offer.orderId});
         messenger.showSnackBar(
-          const SnackBar(content: Text('تم قبول الطلب، توجّه إلى المحل')),
+          SnackBar(
+            content: Text(
+              widget.offer.isPersonal
+                  ? 'تم قبول الطلب، توجّه إلى مكان الاستلام'
+                  : 'تم قبول الطلب، توجّه إلى المحل',
+            ),
+          ),
         );
       } catch (e) {
         messenger.showSnackBar(
@@ -103,7 +109,11 @@ class _OfferCardState extends State<OfferCard> {
               children: [
                 Expanded(
                   child: Text(
-                    o.orderCount > 1
+                    o.isPersonal
+                        ? (o.service == 'passengers'
+                              ? 'رحلة ركاب جديدة'
+                              : 'طلب نقل شخصي جديد')
+                        : o.orderCount > 1
                         ? '${o.orderCount} طلبات من ${o.merchantName}'
                         : 'طلب جديد من ${o.merchantName}',
                     style: theme.textTheme.titleLarge,
@@ -126,9 +136,14 @@ class _OfferCardState extends State<OfferCard> {
               ],
             ),
             const SizedBox(height: 8),
-            _row('المسافة إلى المحل', '${km.toStringAsFixed(1)} كم'),
-            if (o.vehicleType == 'car') _row('نوع الطلب', 'سيارة'),
-            if (o.orderCount > 1) ...[
+            if (o.isPersonal) ...[
+              _row('المسافة إلى الاستلام', '${km.toStringAsFixed(1)} كم'),
+              _row('من', o.pickupName),
+              _row('إلى', o.zoneName),
+              _row('الأجرة (نقداً عند التحميل)', formatIqd(o.deliveryFee)),
+            ] else if (o.orderCount > 1) ...[
+              _row('المسافة إلى المحل', '${km.toStringAsFixed(1)} كم'),
+              if (o.vehicleType == 'car') _row('نوع الطلب', 'سيارة'),
               _row('عدد الطلبات', '${o.orderCount} طلبات'),
               _row('تدفع للمحل عن كلها', formatIqd(o.itemsPrice)),
               const Padding(
@@ -138,6 +153,8 @@ class _OfferCardState extends State<OfferCard> {
                 ),
               ),
             ] else ...[
+              _row('المسافة إلى المحل', '${km.toStringAsFixed(1)} كم'),
+              if (o.vehicleType == 'car') _row('نوع الطلب', 'سيارة'),
               _row('التوصيل إلى', o.zoneName),
               _row('تدفع للمحل', formatIqd(o.itemsPrice)),
               _row('تستلم من الزبون', formatIqd(o.itemsPrice + o.deliveryFee)),

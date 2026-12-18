@@ -25,6 +25,7 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   final _api = AlBabApi.instance;
+  Stream<AppSettings>? _settings;
   final _map = MapController();
   Timer? _heartbeat;
   bool _busy = false;
@@ -321,7 +322,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     final c = _c;
     return StreamBuilder<AppSettings>(
-      stream: _api.settings(),
+      stream: _settings ??= _api.settingsForVehicle(c.vehicleType),
       builder: (context, settingsSnap) {
         final settings = settingsSnap.data ?? AppSettings.fromRow(null);
         final locked =
@@ -983,7 +984,11 @@ class LockedScreen extends StatelessWidget {
             textAlign: TextAlign.center,
           ),
           const SizedBox(height: 16),
-          TopUpInstructions(settings: settings, courierId: courier.id),
+          TopUpInstructions(
+            settings: settings,
+            courierId: courier.id,
+            vehicleType: courier.vehicleType,
+          ),
           const SizedBox(height: 16),
           OutlinedButton(
             onPressed: () => Navigator.push(

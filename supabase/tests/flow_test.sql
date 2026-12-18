@@ -423,7 +423,7 @@ select pg_temp.check(exists (select 1 from offers where order_id = :'o5' and cou
 select pg_temp.check((select vehicle_type from offers where order_id = :'o5' and courier_id = :C1) = 'car', 'offer shows car');
 select pg_temp.as_user(:C1); select accept_offer(:'o5'); select mark_picked_up(:'o5'); select mark_delivered(:'o5');
 select pg_temp.as_user(:A);
-select pg_temp.expect_error($$select set_courier_vehicle('00000000-0000-0000-0000-0000000000c1', 'boat')$$, 'دراجة أو سيارة');
+select pg_temp.expect_error($$select set_courier_vehicle('00000000-0000-0000-0000-0000000000c1', 'boat')$$, 'غير موجود');
 
 -- Three orders in one bike trip: the car courier C1 is not offered it.
 select pg_temp.as_user(:M);
@@ -464,5 +464,47 @@ select pg_temp.check((select active_order_id is null and balance = :b2 - 1000 fr
 select pg_temp.as_user(:A);
 select finance_summary(now() - interval '1 day', now() + interval '1 day') as fs2 \gset
 select pg_temp.check((:'fs2'::jsonb->>'trips')::int = (:'fs'::jsonb->>'trips')::int + 5, 'finance counts each delivered customer');
+
+-- ---- Personal accounts, stuta and Kia: hidden until the admin switches them on ----
+insert into auth.users (id, phone) values ('00000000-0000-0000-0000-0000000000e7', '9647700000091'),
+  ('00000000-0000-0000-0000-0000000000e8', '9647700000092');
+\set P '''00000000-0000-0000-0000-0000000000e7'''
+\set K '''00000000-0000-0000-0000-0000000000e8'''
+select pg_temp.as_user(:P);
+select pg_temp.expect_error($$select register_personal('زبون')$$, 'غير متاح');
+select pg_temp.as_user(:K);
+select pg_temp.expect_error($$select register_courier('مندوب كيا', '00000000-0000-0000-0000-0000000000e8/a', '00000000-0000-0000-0000-0000000000e8/b', '00000000-0000-0000-0000-0000000000e8/r', '00000000-0000-0000-0000-0000000000e8/s', '00000000-0000-0000-0000-0000000000e8/sig', true, p_residence_card_back_path => '00000000-0000-0000-0000-0000000000e8/rb', p_national_id_number => '000000000921', p_residence_card_number => 'R921', p_vehicle_type => 'kia')$$, 'نوع العجلة');
+select pg_temp.as_user(:A);
+select update_settings('{"personal_enabled": true}');
+select update_vehicle_type('kia', '{"active": true}');
+select update_vehicle_type('bike', '{"active": false}');
+select pg_temp.check((select active from vehicle_types where code = 'bike'), 'bike can not be switched off');
+select pg_temp.as_user(:K);
+do $$ declare u text := '00000000-0000-0000-0000-0000000000e8'; begin
+  perform register_courier('مندوب كيا', u||'/a', u||'/b', u||'/r', u||'/s', u||'/sig', true,
+    p_residence_card_back_path => u||'/rb', p_national_id_number => '000000000921', p_residence_card_number => 'R921',
+    p_vehicle_type => 'kia', p_vehicle_plate => 'نجف 1', p_driving_licence_path => u||'/dl',
+    p_vehicle_registration_path => u||'/vr', p_vehicle_photo_path => u||'/vp', p_vehicle_capacity => '5 طن');
+end $$;
+select pg_temp.as_user(:A);
+select set_account_status('courier', :K, 'active');
+select pg_temp.expect_error($$select top_up_wallet('00000000-0000-0000-0000-0000000000e8', 10000, 'cash')$$, '25000');
+select top_up_wallet(:K, 25000, 'cash');
+select pg_temp.as_user(:K); select courier_heartbeat(true, 33.316, 44.367);
+select pg_temp.as_user(:P); select register_personal('زبون تجربة');
+select pg_temp.expect_error($$select create_order('00000000-0000-0000-0000-0000000000f1', '07711111111', 1000)$$, 'الحساب الشخصي');
+insert into zones (id, name, lat, lng) values ('00000000-0000-0000-0000-0000000000f2', 'الكرادة', 33.3150, 44.3660);
+select pg_temp.expect_error($$select create_personal_order('00000000-0000-0000-0000-0000000000f2', '00000000-0000-0000-0000-0000000000f1', 'stuta')$$, 'نوع العجلة');
+select create_personal_order('00000000-0000-0000-0000-0000000000f2', '00000000-0000-0000-0000-0000000000f1', 'kia') as o8 \gset
+select pg_temp.check((select order_kind = 'personal' and delivery_fee = 15000 from orders where id = :'o8'), 'kia trip price');
+select pg_temp.check(exists (select 1 from offers where order_id = :'o8' and courier_id = :K)
+  and not exists (select 1 from offers f join couriers c on c.id = f.courier_id where f.order_id = :'o8' and c.vehicle_type <> 'kia'),
+  'kia request only to kia couriers');
+select pg_temp.as_user(:K); select accept_offer(:'o8'); select mark_picked_up(:'o8');
+select pg_temp.check(mark_delivered(:'o8') = 24000, 'kia commission 1000');
+-- Switched off again: no new requests or signups.
+select pg_temp.as_user(:A); select update_settings('{"personal_enabled": false}');
+select pg_temp.as_user(:P);
+select pg_temp.expect_error($$select create_personal_order('00000000-0000-0000-0000-0000000000f2', '00000000-0000-0000-0000-0000000000f1', 'kia')$$, 'متوقف');
 
 \echo 'ALL DATABASE TESTS PASSED'

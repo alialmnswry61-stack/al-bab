@@ -50,9 +50,13 @@ class ActiveOrderScreen extends StatelessWidget {
     final ok = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
-        title: const Text('استلمت الطلب من المحل؟'),
+        title: Text(
+          o.isPersonal ? 'حمّلت واستلمت الأجرة؟' : 'استلمت الطلب من المحل؟',
+        ),
         content: Text(
-          o.isTrip
+          o.isPersonal
+              ? 'تأكد أنك حمّلت الأغراض واستلمت الأجرة ${formatIqd(o.deliveryFee)} نقداً من ${o.merchantName}.'
+              : o.isTrip
               ? 'تأكد أنك استلمت ${o.orderCount} طلبات من ${o.merchantName} ودفعت ${formatIqd(o.itemsPrice)}.'
               : 'تأكد أنك استلمت الطلب من ${o.merchantName} ودفعت ${formatIqd(o.itemsPrice)}.',
         ),
@@ -73,7 +77,9 @@ class ActiveOrderScreen extends StatelessWidget {
       await runWithFeedback(
         context,
         () => AlBabApi.instance.rpc('mark_picked_up', {'p_order': o.id}),
-        success: 'توجّه الآن إلى الزبون',
+        success: o.isPersonal
+            ? 'توجّه الآن إلى مكان التوصيل'
+            : 'توجّه الآن إلى الزبون',
       );
     }
   }
@@ -101,13 +107,20 @@ class ActiveOrderScreen extends StatelessWidget {
             : toCustomer
             ? o.zoneCenter
             : o.merchantLocation;
+        final p = o.isPersonal;
         final (title, stepLabel) = switch (o.status) {
-          OrderStatus.accepted => ('اذهب إلى المحل', 'الخطوة 1 من 2'),
+          OrderStatus.accepted => (
+            p ? 'اذهب إلى مكان الاستلام' : 'اذهب إلى المحل',
+            'الخطوة 1 من 2',
+          ),
           OrderStatus.picked_up when o.isTrip => (
             'أوصل الطلبات إلى الزبائن',
             'الطلب ${o.stops.length + 1} من ${o.orderCount}',
           ),
-          OrderStatus.picked_up => ('أوصل الطلب إلى الزبون', 'الخطوة 2 من 2'),
+          OrderStatus.picked_up => (
+            p ? 'أوصل الأغراض إلى ${o.zoneName}' : 'أوصل الطلب إلى الزبون',
+            'الخطوة 2 من 2',
+          ),
           OrderStatus.refused when o.isTrip => (
             'أعد الطلبات المرفوضة إلى المحل',
             'إرجاع',
@@ -134,7 +147,9 @@ class ActiveOrderScreen extends StatelessWidget {
                     key: ValueKey('${o.status}'),
                     target: target,
                     isShop: !toCustomer,
-                    label: toCustomer ? o.zoneName : o.merchantName,
+                    label: toCustomer
+                        ? o.zoneName
+                        : (p ? o.pickupName : o.merchantName),
                   ),
                 ),
               Padding(
@@ -151,18 +166,24 @@ class ActiveOrderScreen extends StatelessWidget {
                         onPressed: () => chooseNavigation(
                           context,
                           target,
-                          toCustomer ? 'منطقة الزبون' : o.merchantName,
+                          toCustomer
+                              ? 'منطقة الزبون'
+                              : (p ? o.pickupName : o.merchantName),
                         ),
                         icon: const Icon(Icons.navigation),
                         label: Text(
                           toCustomer
-                              ? 'الطريق إلى منطقة الزبون'
-                              : 'الطريق إلى المحل',
+                              ? 'الطريق إلى منطقة التوصيل'
+                              : (p
+                                    ? 'الطريق إلى مكان الاستلام'
+                                    : 'الطريق إلى المحل'),
                         ),
                       ),
                     const SizedBox(height: 8),
-                    if (!toCustomer) ..._shopInfo(o),
-                    if (toCustomer && !o.isTrip) ..._customerInfo(context, o),
+                    if (p) ..._personalInfo(context, o, toCustomer),
+                    if (!p && !toCustomer) ..._shopInfo(o),
+                    if (!p && toCustomer && !o.isTrip)
+                      ..._customerInfo(context, o),
                     if (o.isTrip) ..._tripStops(o),
                     if (o.notes.isNotEmpty)
                       ListTile(
@@ -180,7 +201,9 @@ class ActiveOrderScreen extends StatelessWidget {
                       FilledButton.icon(
                         onPressed: () => _pickedUp(context, o),
                         icon: const Icon(Icons.shopping_bag),
-                        label: const Text('استلمت الطلب من المحل'),
+                        label: Text(
+                          p ? 'حمّلت واستلمت الأجرة' : 'استلمت الطلب من المحل',
+                        ),
                       ),
                     if (trip)
                       FilledButton.icon(
@@ -200,16 +223,17 @@ class ActiveOrderScreen extends StatelessWidget {
                           success: 'أحسنت! تم التوصيل',
                         ),
                         icon: const Icon(Icons.check_circle),
-                        label: const Text('تم التوصيل للزبون'),
+                        label: const Text('تم التوصيل'),
                       ),
                       const SizedBox(height: 8),
-                      OutlinedButton(
-                        onPressed: () => _refuse(context, o),
-                        style: OutlinedButton.styleFrom(
-                          minimumSize: const Size.fromHeight(52),
+                      if (!p)
+                        OutlinedButton(
+                          onPressed: () => _refuse(context, o),
+                          style: OutlinedButton.styleFrom(
+                            minimumSize: const Size.fromHeight(52),
+                          ),
+                          child: const Text('الزبون رفض الطلب'),
                         ),
-                        child: const Text('الزبون رفض الطلب'),
-                      ),
                     ],
                     if (o.status == OrderStatus.refused)
                       const Text(
@@ -252,6 +276,69 @@ class ActiveOrderScreen extends StatelessWidget {
         subtitle: st.reason != null ? Text(st.reason!) : null,
         trailing: st.delivered ? Text(formatIqd(st.fee)) : null,
       ),
+  ];
+
+  /// Personal request: the person who asked (pays at loading), where to
+  /// load and where to unload.
+  List<Widget> _personalInfo(
+    BuildContext context,
+    DeliveryOrder o,
+    bool toDropOff,
+  ) => [
+    Card(
+      child: ListTile(
+        leading: const Icon(Icons.person, size: 36),
+        title: Text(o.merchantName),
+        subtitle: Text(o.merchantPhone, textDirection: TextDirection.ltr),
+        trailing: IconButton.filled(
+          icon: const Icon(Icons.call),
+          onPressed: () => callPhone(o.merchantPhone),
+        ),
+      ),
+    ),
+    ListTile(
+      contentPadding: EdgeInsets.zero,
+      leading: const Icon(Icons.trip_origin, color: Colors.green),
+      title: Text('الاستلام: ${o.pickupName}'),
+      subtitle: o.pickupAddress.isEmpty ? null : Text(o.pickupAddress),
+    ),
+    ListTile(
+      contentPadding: EdgeInsets.zero,
+      leading: const Icon(Icons.place, color: Colors.red),
+      title: Text('التوصيل: ${o.zoneName}'),
+      subtitle: o.customerAddress.isEmpty ? null : Text(o.customerAddress),
+    ),
+    if (o.customerPhone != o.merchantPhone)
+      ListTile(
+        contentPadding: EdgeInsets.zero,
+        leading: const Icon(Icons.person_pin_circle),
+        title: const Text('رقم المستلم'),
+        subtitle: Text(o.customerPhone, textDirection: TextDirection.ltr),
+        trailing: IconButton(
+          icon: const Icon(Icons.call),
+          onPressed: () => callPhone(o.customerPhone),
+        ),
+      ),
+    if (o.service == 'passengers')
+      ListTile(
+        contentPadding: EdgeInsets.zero,
+        leading: const Icon(Icons.groups),
+        title: Text('عدد الركاب: ${o.passengers ?? 1}'),
+      ),
+    ListTile(
+      contentPadding: EdgeInsets.zero,
+      leading: const Icon(Icons.payments),
+      title: Text(
+        toDropOff
+            ? 'الأجرة (استلمتها عند التحميل)'
+            : 'تستلم الأجرة نقداً عند التحميل',
+        style: const TextStyle(fontWeight: FontWeight.bold),
+      ),
+      trailing: Text(
+        formatIqd(o.deliveryFee),
+        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
+      ),
+    ),
   ];
 
   List<Widget> _shopInfo(DeliveryOrder o) => [
@@ -672,7 +759,9 @@ class HistoryScreen extends StatelessWidget {
               for (final o in orders)
                 ListTile(
                   title: Text(
-                    o.isTrip
+                    o.isPersonal
+                        ? '${o.pickupName} ← ${o.zoneName} (شخصي)'
+                        : o.isTrip
                         ? '${o.merchantName} • ${o.orderCount} طلبات'
                         : '${o.merchantName} ← ${o.zoneName}',
                   ),

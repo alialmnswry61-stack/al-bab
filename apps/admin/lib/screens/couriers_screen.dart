@@ -386,23 +386,35 @@ class CourierDetailScreen extends StatelessWidget {
                         avatar: const Icon(Icons.email, size: 18),
                         label: Text(c.email ?? 'لم يضف بريداً'),
                       ),
-                      ActionChip(
-                        avatar: Icon(
-                          c.isCar ? Icons.directions_car : Icons.two_wheeler,
-                          size: 18,
-                        ),
-                        label: Text(
-                          '${c.vehicleLabel}${c.vehiclePlate != null ? ' • ${c.vehiclePlate}' : ''} (تغيير)',
-                        ),
-                        onPressed: () => runWithFeedback(
+                      PopupMenuButton<String>(
+                        tooltip: 'تغيير نوع العجلة',
+                        onSelected: (v) => runWithFeedback(
                           context,
                           () => api.rpc('set_courier_vehicle', {
                             'p_courier': c.id,
-                            'p_vehicle': c.isCar ? 'bike' : 'car',
+                            'p_vehicle': v,
                           }),
-                          success: c.isCar
-                              ? 'أصبح مندوب دراجة'
-                              : 'أصبح مندوب سيارة',
+                          success: 'أصبح مندوب ${vehicleLabelOf(v)}',
+                        ),
+                        itemBuilder: (_) => [
+                          for (final v in const ['bike', 'car', 'stuta', 'kia'])
+                            PopupMenuItem(
+                              value: v,
+                              child: Text(
+                                '${vehicleEmoji[v]} ${vehicleLabelOf(v)}',
+                              ),
+                            ),
+                        ],
+                        child: Chip(
+                          avatar: Text(vehicleEmoji[c.vehicleType] ?? ''),
+                          label: Text(
+                            [
+                              c.vehicleLabel,
+                              ?c.vehiclePlate,
+                              ?c.vehicleCapacity,
+                              '(تغيير)',
+                            ].join(' • '),
+                          ),
                         ),
                       ),
                       Chip(label: Text('الرصيد: ${formatIqd(c.balance)}')),
@@ -551,9 +563,9 @@ class CourierDetailScreen extends StatelessWidget {
                       if (c.drivingLicencePath != null)
                         _Doc('إجازة السوق', c.drivingLicencePath),
                       if (c.vehicleRegistrationPath != null)
-                        _Doc('سنوية السيارة', c.vehicleRegistrationPath),
+                        _Doc('السنوية', c.vehicleRegistrationPath),
                       if (c.vehiclePhotoPath != null)
-                        _Doc('صورة السيارة', c.vehiclePhotoPath),
+                        _Doc('صورة العجلة', c.vehiclePhotoPath),
                     ],
                   ),
                   const SizedBox(height: 24),

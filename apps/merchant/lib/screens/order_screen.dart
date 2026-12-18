@@ -59,15 +59,40 @@ class OrderScreen extends StatelessWidget {
                   ),
                 ),
               ListTile(
-                leading: Icon(
-                  o.vehicleType == 'car'
-                      ? Icons.directions_car
-                      : Icons.two_wheeler,
-                ),
+                leading: Icon(switch (o.vehicleType) {
+                  'car' => Icons.directions_car,
+                  'stuta' => Icons.electric_rickshaw,
+                  'kia' => Icons.local_shipping,
+                  _ => Icons.two_wheeler,
+                }),
                 title: const Text('نوع المندوب'),
                 trailing: Text(o.vehicleLabel),
               ),
-              if (o.isTrip) ...[
+              if (o.isPersonal) ...[
+                if (o.service == 'passengers')
+                  ListTile(title: Text('ركاب: ${o.passengers ?? 1}')),
+                ListTile(
+                  leading: const Icon(Icons.trip_origin, color: Colors.green),
+                  title: Text('من: ${o.pickupName}'),
+                  subtitle: o.pickupAddress.isEmpty
+                      ? null
+                      : Text(o.pickupAddress),
+                ),
+                ListTile(
+                  leading: const Icon(Icons.place, color: Colors.red),
+                  title: Text('إلى: ${o.zoneName}'),
+                  subtitle: o.customerAddress.isEmpty
+                      ? null
+                      : Text(o.customerAddress),
+                ),
+                ListTile(
+                  title: const Text('الأجرة (نقداً للمندوب عند التحميل)'),
+                  trailing: Text(
+                    formatIqd(o.deliveryFee),
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                ),
+              ] else if (o.isTrip) ...[
                 ListTile(
                   title: const Text('عدد الطلبات'),
                   trailing: Text('${o.orderCount} (سُلّم ${o.deliveredCount})'),

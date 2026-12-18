@@ -5,6 +5,9 @@ final _iqd = NumberFormat.decimalPattern('en');
 /// 10000 -> "10,000 د.ع"
 String formatIqd(num amount) => '${_iqd.format(amount)} د.ع';
 
+/// A number with thousands separators, without the currency.
+String formatNumber(num n) => _iqd.format(n);
+
 String formatDateTime(DateTime? dt) =>
     dt == null ? '' : DateFormat('yyyy/MM/dd  HH:mm').format(dt.toLocal());
 

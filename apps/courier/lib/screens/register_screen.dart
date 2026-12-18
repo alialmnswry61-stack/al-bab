@@ -41,11 +41,15 @@ class _RegisterCourierScreenState extends State<RegisterCourierScreen> {
   /// Bike or car; a car also needs its plate and three photos.
   late String _vehicle = widget.initial?.vehicleType ?? 'bike';
   late final _plate = TextEditingController(text: widget.initial?.vehiclePlate);
+  late final _capacity = TextEditingController(
+    text: widget.initial?.vehicleCapacity,
+  );
+  final _vehicleTypes = AlBabApi.instance.vehicleTypes();
   final Map<String, Uint8List> _carPhotos = {};
   static const _carDocs = {
     'drivingLicence': 'إجازة السوق',
-    'vehicleRegistration': 'سنوية السيارة',
-    'vehiclePhoto': 'صورة السيارة ويظهر فيها رقم اللوحة',
+    'vehicleRegistration': 'السنوية',
+    'vehiclePhoto': 'صورة العجلة ويظهر فيها رقم اللوحة',
   };
 
   Future<void> _takeCarPhoto(String key) async {
@@ -230,7 +234,7 @@ class _RegisterCourierScreenState extends State<RegisterCourierScreen> {
         paths[e.key] = await uploadImage(e.value, e.key);
       }
       final carPaths = <String, String>{};
-      if (_vehicle == 'car') {
+      if (_vehicle != 'bike') {
         for (final e in _carPhotos.entries) {
           carPaths[e.key] = await uploadImage(e.value, e.key);
         }
@@ -270,6 +274,7 @@ class _RegisterCourierScreenState extends State<RegisterCourierScreen> {
         'p_driving_licence_path': carPaths['drivingLicence'],
         'p_vehicle_registration_path': carPaths['vehicleRegistration'],
         'p_vehicle_photo_path': carPaths['vehiclePhoto'],
+        'p_vehicle_capacity': _capacity.text.trim(),
       });
     });
   }
@@ -280,10 +285,10 @@ class _RegisterCourierScreenState extends State<RegisterCourierScreen> {
         _name.text.trim().split(' ').where((p) => p.isNotEmpty).length < 3) {
       return _snack('اكتب الاسم الثلاثي');
     }
-    if (_step == 0 && _vehicle == 'car') {
-      if (_plate.text.trim().isEmpty) return _snack('اكتب رقم لوحة السيارة');
+    if (_step == 0 && _vehicle != 'bike') {
+      if (_plate.text.trim().isEmpty) return _snack('اكتب رقم اللوحة');
       if (_carDocs.keys.any((k) => _carPhotos[k] == null)) {
-        return _snack('صوّر إجازة السوق والسنوية والسيارة');
+        return _snack('صوّر إجازة السوق والسنوية والعجلة');
       }
     }
     if (_step == 1) {
@@ -377,39 +382,58 @@ class _RegisterCourierScreenState extends State<RegisterCourierScreen> {
                   child: Text('تعمل بـ:'),
                 ),
                 const SizedBox(height: 8),
-                SizedBox(
-                  width: double.infinity,
-                  child: SegmentedButton<String>(
-                    segments: const [
-                      ButtonSegment(
-                        value: 'bike',
-                        icon: Icon(Icons.two_wheeler),
-                        label: Text('دراجة'),
-                      ),
-                      ButtonSegment(
-                        value: 'car',
-                        icon: Icon(Icons.directions_car),
-                        label: Text('سيارة'),
-                      ),
-                    ],
-                    selected: {_vehicle},
-                    onSelectionChanged: (v) =>
-                        setState(() => _vehicle = v.first),
-                  ),
+                // Stuta and Kia show only while the admin has them on.
+                StreamBuilder<List<VehicleType>>(
+                  stream: _vehicleTypes,
+                  builder: (context, snap) {
+                    final types =
+                        snap.data ??
+                        [
+                          VehicleType.fromRow({
+                            'code': 'bike',
+                            'name': 'دراجة',
+                            'takes_shop_orders': true,
+                          }),
+                        ];
+                    return Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final v in types)
+                          ChoiceChip(
+                            avatar: Text(vehicleEmoji[v.code] ?? ''),
+                            label: Text(v.name),
+                            selected: _vehicle == v.code,
+                            onSelected: (_) =>
+                                setState(() => _vehicle = v.code),
+                          ),
+                      ],
+                    );
+                  },
                 ),
                 const SizedBox(height: 4),
-                Text(
-                  _vehicle == 'car'
-                      ? 'تصلك طلبات السيارة فقط، وأجرتها أعلى من الدراجة.'
-                      : 'تصلك طلبات الدراجة فقط.',
-                ),
-                if (_vehicle == 'car') ...[
+                Text(switch (_vehicle) {
+                  'car' => 'تصلك طلبات السيارة فقط، وأجرتها أعلى من الدراجة.',
+                  'stuta' || 'kia' => 'تصلك طلبات النقل من الحسابات الشخصية.',
+                  _ => 'تصلك طلبات الدراجة فقط.',
+                }),
+                if (_vehicle == 'kia')
+                  TextField(
+                    controller: _capacity,
+                    maxLength: 30,
+                    decoration: const InputDecoration(
+                      labelText: 'الحمولة',
+                      hintText: 'مثال: 5 طن',
+                      prefixIcon: Icon(Icons.scale),
+                    ),
+                  ),
+                if (_vehicle != 'bike') ...[
                   const SizedBox(height: 8),
                   TextField(
                     controller: _plate,
                     maxLength: 30,
                     decoration: const InputDecoration(
-                      labelText: 'رقم لوحة السيارة',
+                      labelText: 'رقم اللوحة',
                       hintText: 'مثال: نجف 12345',
                       prefixIcon: Icon(Icons.pin),
                     ),
